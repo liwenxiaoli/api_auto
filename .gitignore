@@ -19,6 +19,8 @@ mock/*.db-shm
 
 # 地基补课实验 perf/wal_lab.py 生成的独立库（不碰压测库）
 perf/lab.db*
+# 写锁实验中间产物（新版本已改用系统临时目录，这条留作兜底）
+perf/lock_*.db*
 
 # CI 里 mock 段的 allure 原始数据
 allure-results-mock/
