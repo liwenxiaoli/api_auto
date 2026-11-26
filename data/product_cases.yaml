@@ -67,7 +67,7 @@
   expect_status: 200
   schema: product          # ← 加这行，名字对应 schemas/product.json
   expect:
-      $.id: ${product_id}
+    $.id: ${product_id}
 #  expect:
 #    $.id: ${product_id}
 #    $.category.name: {not_empty: true}     # 嵌套字段：category 里的 name
@@ -121,3 +121,7 @@
   expect:
     $.title: ${product_title}              # 期望值和 path 同源，不会出现"查到 A 却拿 B 的标准比对"
     $.price: ${product_price}              # 原来是写死的 99，换条用例造的数据就会对不上
+
+# 边界与异常输入用例（price 的 4 个等价类）不在这个文件里 ——
+# 它们跑的是本地 mock，见 data/price_cases.yaml + testcases/test_price.py。
+# 原因：2026-11-26 公网站点 TLS 全挂，且 mock 才是能验证"参数校验"的靶子。

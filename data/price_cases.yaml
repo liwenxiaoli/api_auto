@@ -1,0 +1,110 @@
+# price 字段的边界与异常输入用例（等价类划分，2026-11-26）
+#
+# 靶子：本地 mock 服务（mock/app.py）—— 字段是 name / price / stock，path 不带结尾斜杠。
+#
+# 为什么不用公网 api.escuelajs.co 跑这 4 条：
+#   2026-11-26 该站 TLS 握手失败（服务端回 alert 112 unrecognized_name），
+#   HTTPS 全线不可用、HTTP 全 404 —— 是站点侧故障，与本用例无关。
+#   换成本地 mock：可控、离线、可重复，还能顺手验证"mock 根本不校验参数"这个缺陷。
+#
+# 这 4 条覆盖 price 的 4 个异常等价类：负数 / 零 / 非数字 / 超大数。
+# 它们预期都不创建成功 → 不写 extract（没有 id 可提）、不写 cleanup（没有数据要删）、
+# 先只断状态码，看清错误响应长什么样再决定要不要加 expect。
+#
+# 跑：python mock/app.py          （另开一个终端，别关）
+#     pytest -m mock --env=mock -k price -q
+
+- case: 创建商品price为负数
+  story: 边界与异常输入
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-neg-${random_str(8)}"
+      price: -1
+      stock: 10
+  expect_status: 400          # 预测：拒绝非法价格
+
+- case: 创建商品price为零
+  story: 边界与异常输入
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-zero-${random_str(8)}"
+      price: 0
+      stock: 10
+  expect_status: 400          # 预测：0 不是合法价格（免费商品应该另有字段表达）
+
+- case: 创建商品price为非数字
+  story: 边界与异常输入
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-nan-${random_str(8)}"
+      price: "abc"
+      stock: 10
+  expect_status: 400          # 预测：类型不对必须拒
+
+# ── 边界值：上限的两端（mock 里 MAX_PRICE = 100000）──
+# 关键：上限那条要期望**成功**。只测"越界被拒"、不测"边界内通过"，
+# 就测不出"校验写太严、把合法值也拒了"这种缺陷。
+
+- case: 创建商品price为上限
+  story: 边界与异常输入
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-max-${random_str(8)}"
+      price: 100000
+      stock: 10
+  expect_status: 201
+  extract:
+    max_price_id: $.id             # 它真的创建成功了，所以要收拾干净
+  expect:
+    $.price: 100000                # 顺便验一下没被截断/改值
+  cleanup:
+    method: DELETE
+    path: /products/${max_price_id}
+
+- case: 创建商品price为上限加一
+  story: 边界与异常输入
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-over-${random_str(8)}"
+      price: 100001
+      stock: 10
+  expect_status: 400               # 边界外一个单位就该拒 —— 最容易被写成 <= 的那类 off-by-one
+
+# 极端值：它测的不是"越界被拒"（那是上限+1 的活），而是"极大输入不能把服务打崩"。
+# 期望 400 而不是 500 —— 500 意味着服务内部炸了，那才是真缺陷。
+- case: 创建商品price为超大数
+  story: 边界与异常输入
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-huge-${random_str(8)}"
+      price: 10000000000
+      stock: 10
+  expect_status: 400
+
+# ⚠️ YAML 类型坑（2026-11-26 实测踩到）：
+#   price: 1e12  → PyYAML 当成**字符串** "1e12"（YAML 1.1 要求指数形式带小数点或正负号）
+#   结果这条用例和第 3 条"非数字"测的是同一堆，等价类等于少了一类。
+#   正确写法：1000000000000（整数）或 1.0e12 / 1e+12。
+
+# ⚠️ YAML 类型坑（2026-11-26 实测踩到）：
+#   price: 1e12  → PyYAML 当成**字符串** "1e12"（YAML 1.1 要求指数形式带小数点或正负号）
+#   结果这条用例和第 3 条"非数字"测的是同一堆，等价类等于少了一类。
+#   正确写法：1000000000000（整数）或 1.0e12 / 1e+12。
