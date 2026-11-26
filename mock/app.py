@@ -18,6 +18,12 @@ _local = threading.local()
 # 用绝对路径：不管从哪个目录启动，库文件都固定在本文件旁边
 # （写相对路径 "shop.db" 会建在"当前工作目录"，换目录跑就找不到 —— 今天踩过的坑）
 DB = str(Path(__file__).resolve().parent / "shop.db")
+
+# 业务上限（测试替身自己定的规则）：价格不能超过 10 万。
+# 定这个数的唯一目的，是让"边界"成为一个**确定的点** —— 没有确定的点，
+# 就没法测"上限本身"和"上限+1"，边界值分析也就无从下手。
+MAX_PRICE = 100000
+
 def get_conn():
     """每个线程复用自己的连接，不再每次新建"""
     if not hasattr(_local, "conn"):
@@ -72,6 +78,22 @@ def list_products():
 @app.route("/products", methods=["POST"])
 def create_product():
     data = request.get_json()
+
+    # ── 参数校验（2026-11-26 补：原来一个校验都没有，负数/0/"abc"/1e12 全能 201 入库）──
+    price = data.get("price")            # 用 get 不用 []：没传 price 时是 None，不会 KeyError 变 500
+
+    # ① 必须是数字。bool 要单独排掉 —— isinstance(True, int) 是 True，Python 里 bool 是 int 子类
+    if isinstance(price, bool) or not isinstance(price, (int, float)):
+        return jsonify({"error": "price 必须是数字"}), 400
+
+    # ② 必须大于 0。别写 if not price —— 0 是 falsy，判断会反
+    if price <= 0:
+        return jsonify({"error": "price 必须大于 0"}), 400
+
+    # ③ 必须不超过业务上限。边界值：上限本身合法（100000 放行），上限+1 拒绝（100001 → 400）
+    if price > MAX_PRICE:
+        return jsonify({"error": f"price 不能超过 {MAX_PRICE}"}), 400
+
     conn = get_conn()
     cur = conn.cursor()
     cur.execute(
