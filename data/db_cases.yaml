@@ -44,3 +44,23 @@
   db_assert:
     sql: SELECT id FROM products WHERE id = 99999
     expect: null
+
+
+- case: 删除后按 id 查询应返回 404（换入口确认状态）
+  feature: 数据库校验
+  story: 删除-状态
+  marks: [mock]
+  request:
+    method: GET
+    path: /products/${db_product_id}
+  expect_status: 404
+
+
+- case: 重复删除同一个 id 应仍返回 404（幂等）
+  feature: 数据库校验
+  story: 删除-重复
+  marks: [mock]
+  request:
+    method: DELETE
+    path: /products/${db_product_id}
+  expect_status: 404
