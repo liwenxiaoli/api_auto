@@ -119,3 +119,30 @@
   expect:
     $.name: ${product_name}
     $.price: ${product_price}              # 写死 99 的话，换条 fixture 数据就对不上
+
+
+- case: 只按价格上限过滤（含边界）
+  story: 列表查询
+  request:
+    method: GET
+    path: /products
+    params:
+      name: auto-fixture         # 先用 name 把范围锁在 fixture 造的 2 条内（99 和 150）
+      price_max: 99              # 再用上限筛：只剩 99 那条（150 被排除）
+  expect_status: 200
+  expect:
+    "@length": 1                 # 边界必须被包含：<= 若写成 <，这里立刻变 0 条
+    $[0].price: 99               # 留下的必须是 99，不是别的
+
+
+- case: 价格区间上下限颠倒
+  story: 异常场景
+  request:
+    method: GET
+    path: /products
+    params:
+      price_min: 130
+      price_max: 115
+  expect_status: 400
+  expect:
+    $.error: {contains:  price_min }

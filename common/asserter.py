@@ -162,10 +162,20 @@ def _assert_advanced(expr, actual, op, want, data):
             )
     elif op == "not_empty":
         assert bool(actual), f"字段 {expr} 不应为空，实际 {actual}，响应: {data}"
-    elif op == "gt":
-        assert actual > want, f"字段 {expr} 应大于 {want}，实际 {actual}，响应: {data}"
-    elif op == "lt":
-        assert actual < want, f"字段 {expr} 应小于 {want}，实际 {actual}，响应: {data}"
+    elif op in ("gt", "lt"):
+        # 跟 contains / regex 同一个套路：jsonpath 写 $[*].xxx 取出来是列表，
+        # 必须逐个比。直接 assert actual > want 会抛 TypeError（list 和 int 不能比）。
+        #
+        # 为什么这是框架的 bug 而不是用例写错：
+        #   同一个文件里 contains 和 regex 都处理了列表，只有 gt/lt 漏了 ——
+        #   内部不一致就是 bug。"所有元素都大于 100" 是合法需求，框架该支持。
+        targets = actual if isinstance(actual, list) else [actual]
+        assert targets, f"字段 {expr} 取到空值，没法比较大小，响应: {data}"
+        for item in targets:
+            if op == "gt":
+                assert item > want, f"字段 {expr} 的值 {item} 应大于 {want}，响应: {data}"
+            else:
+                assert item < want, f"字段 {expr} 的值 {item} 应小于 {want}，响应: {data}"
     elif op == "type":
         # want 是 yaml 里写的字符串（"str" / "int" / "list"...），不是类型本身。
         # 跟 yaml_util 的 getattr(pytest.mark, m) 同一个套路：名字是数据给的，只能按名去找。

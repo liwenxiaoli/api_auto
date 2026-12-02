@@ -118,6 +118,13 @@ def list_products():
     price_min = request.args.get("price_min", type=float)
     price_max = request.args.get("price_max", type=float)
 
+    # 上下限颠倒 = 请求本身不合法，跟"缺必填字段"同属 400，不是 404，也不是"返回空数组"。
+    #   选 400 而不是空数组：静默返回空，调用方分不清"没有商品"和"参数写反了"。
+    #   ⚠️ 判断"传没传"必须用 is not None —— price_min=0 是合法值，而 `if 0:` 是假。
+    #   ⚠️ 用 > 不用 >= —— min == max 是合法的单点查询（查价格为 99 的商品），不能拒。
+    if price_min is not None and price_max is not None and price_min > price_max:
+        return jsonify({"error": "price_min 不能大于 price_max"}), 400
+
     sql = "SELECT id, name, price, stock FROM products"
     conds, args = [], []
     if name:
