@@ -13,6 +13,9 @@ from common.yaml_util import load_cases
 
 CASES = load_cases("product_cases.yaml")
 
+# 模块级标记：整份 yaml 都跑本地 mock（靶子已从公网迁过来，2026-12-02）
+pytestmark = pytest.mark.mock
+
 
 @allure.feature("商品模块")
 class TestProduct:

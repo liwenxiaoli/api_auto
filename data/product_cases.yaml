@@ -1,9 +1,11 @@
-# 商品模块用例数据（统一结构，与 auth_cases.yaml / extract_cases.yaml 完全一致）
+# 商品模块用例数据（2026-12-02 迁到本地 mock：字段 name/price/stock）
 #
-# ⚠️ 这个文件里的用例是**顺序依赖**的：
-#    取 id → 查详情；创建商品 → 查刚创建的商品。
-#    顺序依赖是 extract 机制的代价，也是它的威力（用上一条响应的值驱动下一条请求）。
-#    单独用 -k 挑其中一条跑会失败，要跑就整个文件跑。
+# 为什么整份重写而不是原地改几个字：
+#   公网站的商品契约是 title/description/categoryId/images，mock 是 name/price/stock。
+#   两套字段名对不上，改一半会出现"有的字段能取、有的取到 None"——比全红更难查。
+#
+# ⚠️ 这个文件里的用例是**顺序依赖**的（分页第一页 → 第二页用它的 id）。
+#    单独用 -k 挑一条跑可能失败，要跑就整个文件跑。
 
 - case: 分页查询第一页1条
   story: 列表查询
@@ -13,11 +15,13 @@
     path: /products
     params:
       limit: 1
-      offset: 0        # 这个站的坑：limit 必须和 offset 一起传才生效
+      offset: 0
   expect_status: 200
   schema: product_list
+  extract:
+    page1_id: $[0].id            # 给下一条用：证明"第二页拿到的不是同一条"
   expect:
-    "@length": 1       # @ 开头的 key 必须加引号
+    "@length": 1
 
 - case: 分页查询第二页1条
   story: 列表查询
@@ -26,26 +30,28 @@
     path: /products
     params:
       limit: 1
-      offset: 1        # 这个站的坑：limit 必须和 offset 一起传才生效
+      offset: 1
   expect_status: 200
   schema: product_list
   expect:
-    "@length": 1       # @ 开头的 key 必须加引号
+    "@length": 1
+    $[0].id: {gt: "${page1_id}"}   # 引号不能省：flow mapping 里的 ${...} 会被当成嵌套 mappings
+                                   # mock 按 rowid 顺序返回，第二页的 id 必然更大
+                                   # 只断言"能取到 1 条"测不出 offset 有没有生效
 
-
-- case: 按标题关键字查询
+- case: 按名称关键字查询
   story: 列表查询
   marks: [smoke]
   request:
     method: GET
     path: /products
     params:
-      title: Shoes
+      name: auto-fixture         # fixture 造的数据带这个前缀
   expect_status: 200
   schema: product_list
   expect:
     "@not_empty": true
-    $[*].title: {contains: Shoes}          # 每一条结果都要包含关键字
+    $[*].name: {contains: auto-fixture}   # 每一条结果都要包含关键字
 
 - case: 取一个真实存在的商品 id
   story: 商品详情
@@ -55,7 +61,7 @@
     params: {limit: 1, offset: 0}
   expect_status: 200
   extract:
-    any_id: $[0].id          # 不写死 id：公共测试站的数据随时可能被别人删
+    any_id: $[0].id
   expect:
     $[0].id: {not_empty: true}
 
@@ -63,46 +69,38 @@
   story: 商品详情
   request:
     method: GET
-    path: /products/${product_id}
+    path: /products/${product_id}          # product_id 由 fixture 提供，单跑也成立
   expect_status: 200
-  schema: product          # ← 加这行，名字对应 schemas/product.json
+  schema: product
   expect:
     $.id: ${product_id}
-#  expect:
-#    $.id: ${product_id}
-#    $.category.name: {not_empty: true}     # 嵌套字段：category 里的 name
-#    $.title: {type: str, regex: "^auto-fixture-"}
-#                                           # 同一个字段可以叠加多个高级断言：
-#                                           # 是字符串 + 匹配 fixture 造的前缀
-#    $.images: {length: 1}                  # 长度断言：fixture 造商品时只传了 1 张图
+    $.name: ${product_name}                # 期望值和 path 同源，不会"查 A 却拿 B 的标准比对"
 
 - case: 查询不存在的商品
   story: 异常场景
   request:
     method: GET
     path: /products/999999999
-  expect_status: [400, 404]                # 这个站返回 400，合理的设计应该是 404
+  expect_status: 404                       # 资源不存在是 404，不是 400（公网那个站的 400 是缺陷）
   expect:
-    $.name: EntityNotFoundError
+    $.error: not found
 
 - case: 创建商品（跑完自动清理）
   story: 商品管理（需登录）
   marks: [smoke]
   request:
     method: POST
-    path: /products/
+    path: /products
     headers:
       Authorization: "Bearer ${token}"
     json:
-      title: "auto-${random_str(8)}"       # 热加载：每次跑都是新标题
+      name: "auto-${random_str(8)}"        # 热加载：每次跑都是新名字
       price: 99
-      description: 由接口自动化用例创建，跑完自动删除
-      categoryId: 1
-      images: ["https://placeimg.com/640/480/any"]
+      stock: 10
   expect_status: 201
   extract:
-    created_product_id: $.id              # 前缀 created_：本文件私有，不覆盖 fixture 塞的 product_id
-    created_product_title: $.title
+    created_product_id: $.id               # 前缀 created_：本文件私有，不覆盖 fixture 塞的 product_id
+    created_product_name: $.name
   expect:
     $.id: {not_empty: true}
     $.price: 99
@@ -116,12 +114,8 @@
   story: 商品管理（需登录）
   request:
     method: GET
-    path: /products/${product_id}          # product_id 由 conftest 的 existing_product 提供
+    path: /products/${product_id}
   expect_status: 200
   expect:
-    $.title: ${product_title}              # 期望值和 path 同源，不会出现"查到 A 却拿 B 的标准比对"
-    $.price: ${product_price}              # 原来是写死的 99，换条用例造的数据就会对不上
-
-# 边界与异常输入用例（price 的 4 个等价类）不在这个文件里 ——
-# 它们跑的是本地 mock，见 data/price_cases.yaml + testcases/test_price.py。
-# 原因：2026-11-26 公网站点 TLS 全挂，且 mock 才是能验证"参数校验"的靶子。
+    $.name: ${product_name}
+    $.price: ${product_price}              # 写死 99 的话，换条 fixture 数据就对不上

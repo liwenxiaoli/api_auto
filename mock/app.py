@@ -92,8 +92,10 @@ def profile():
     """
     auth = request.headers.get("Authorization", "")   # 没这个头时得到空字符串，不是 None
 
-    # 前缀判断而不是等值判断：真实 token 每次都不同，只能校验格式
-    if not auth.startswith("Bearer ") or not auth[7:].strip():
+    # 不只看格式，还要比对 token 本身。
+    # 只校验 "Bearer " 前缀的话，随便编一个串都能过 —— 于是「假 token 会被拒绝」那条用例
+    # 永远绿（假绿）。测试替身必须能拒绝，否则用例只是在证明自己写的假服务很宽容。
+    if not auth.startswith("Bearer ") or auth[7:].strip() != "mock-token-for-test":
         return jsonify({"error": "unauthorized"}), 401
 
     # 读资源用 200；201 表示"新建了一个资源"，只有 POST 创建才用它
@@ -101,16 +103,65 @@ def profile():
     return jsonify({"id": 1, "email": "mock@mail.com", "name": "Mock User"}), 200
 
 
-@app.route("/products", methods=["GET"])
+@app.route("/products", methods=["GET"], strict_slashes=False)
 def list_products():
-    conn = get_conn()
-    rows = conn.execute("SELECT id, name, price, stock FROM products").fetchall()
+    """列表查询：支持 limit / offset / name 关键字 / price_min / price_max。
 
+    为什么要做过滤参数：公网那 8 条商品用例里，有 3 条在测分页和关键字搜索。
+    靶子搬过来以后，这些参数必须真的生效，否则用例要么红、要么变成"传了也不管"的空跑。
+    """
+    conn = get_conn()
+
+    limit = request.args.get("limit", type=int)
+    offset = request.args.get("offset", type=int) or 0
+    name = request.args.get("name")
+    price_min = request.args.get("price_min", type=float)
+    price_max = request.args.get("price_max", type=float)
+
+    sql = "SELECT id, name, price, stock FROM products"
+    conds, args = [], []
+    if name:
+        conds.append("name LIKE ?")
+        args.append(f"%{name}%")          # 关键字搜索用模糊匹配，不是等值
+    if price_min is not None:
+        conds.append("price >= ?")
+        args.append(price_min)
+    if price_max is not None:
+        conds.append("price <= ?")
+        args.append(price_max)
+    if conds:
+        sql += " WHERE " + " AND ".join(conds)
+
+    # limit 必须带 offset 才分页，缺省就把整表返回 —— 分页用例才能测出"第二页确实不同"
+    if limit is not None:
+        sql += " LIMIT ? OFFSET ?"
+        args += [limit, offset]
+
+    rows = conn.execute(sql, args).fetchall()
     products = [{"id": r[0], "name": r[1], "price": r[2], "stock": r[3]} for r in rows]
     return jsonify(products), 200
 
 
-@app.route("/products", methods=["POST"])
+@app.route("/products/<int:pid>", methods=["GET"], strict_slashes=False)
+def get_product(pid):
+    """按 id 查详情：给「查询详情 / 查不存在的商品」两条用例提供 200 与 404 两个分支。
+
+    404 是这里唯一正确的选择：资源不存在不是"请求格式错"（400），
+    也不是"服务端崩了"（500）。公网那个站返回 400，属于设计缺陷 ——
+    自己的靶子不必复制别人的缺陷。
+    """
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT id, name, price, stock FROM products WHERE id = ?", (pid,)
+    ).fetchone()
+
+    if row is None:
+        return jsonify({"error": "not found"}), 404
+
+    return jsonify({"id": row[0], "name": row[1], "price": row[2], "stock": row[3]}), 200
+
+
+@app.route("/products", methods=["POST"], strict_slashes=False)
 def create_product():
     data = request.get_json()
 

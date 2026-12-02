@@ -1,9 +1,7 @@
-# 第 6 周：extract 机制演示用例
+# 第 6 周：extract 机制演示用例（2026-12-02 迁到本地 mock）
 #
-# 相比之前的 yaml，多了三样东西：
-#   request    请求四要素写在一起：method / path / json / headers（比散着放更好读）
-#   extract    提取规则：把响应里的值存进变量池，格式是 "起的名字: jsonpath表达式"
-#   ${变量名}  占位符：path、json、headers、expect 里都能写，发送前自动换成真实值
+# 字段契约以 mock 为准：name / price / stock。
+# 账号不再写死，用 ${email} / ${password} —— 值由 conftest 从 config/config.yaml 注入。
 #
 # 注意：这几条用例有顺序依赖（后一条要用前一条提取出来的变量），
 # 所以必须从上往下按顺序跑 —— 这既是 extract 的代价，也是它的威力。
@@ -13,8 +11,8 @@
     method: POST
     path: /auth/login
     json:
-      email: john@mail.com
-      password: changeme
+      email: ${email}
+      password: ${password}
   expect_status: 201
   extract:
     token: $.access_token
@@ -27,38 +25,36 @@
       Authorization: "Bearer ${token}"
   expect_status: 200
   expect:
-    $.email: john@mail.com
+    $.email: ${email}                     # 同一份用例在 dev 断言 john、在 mock 断言 mock@mail.com
 
-- case: 创建商品并把 id 存进变量池（标题用热加载生成，每次都不一样）
+- case: 创建商品并把 id 存进变量池（名字用热加载生成，每次都不一样）
   request:
     method: POST
-    path: /products/
+    path: /products
     headers:
       Authorization: "Bearer ${token}"
     json:
-      title: "auto-${random_str(8)}"      # 热加载：跑到这里才现生成一个随机后缀
+      name: "auto-${random_str(8)}"       # 热加载：跑到这里才现生成一个随机后缀
       price: 88
-      description: 第6周 extract 演示，用完即删
-      categoryId: 1
-      images: ["https://placeimg.com/640/480/any"]
+      stock: 10
   expect_status: 201
   extract:
     extract_product_id: $.id              # 前缀 extract_：本文件私有，不和别的文件抢 product_id
-    extract_product_title: $.title
-    extract_product_price: $.price        # 价格也存下来：期望值别写死成 88，否则换条用例造的数据就对不上
+    extract_product_name: $.name
+    extract_product_price: $.price        # 价格也存下来：期望值别写死成 88，否则换条数据就对不上
   cleanup:                                # 兜底清理：不管后面成功失败，结束都会删掉
     method: DELETE
     path: /products/${extract_product_id}
     headers:
       Authorization: "Bearer ${token}"
 
-- case: 按 id 查询商品并校验标题与价格（id 和期望值都来自变量池）
+- case: 按 id 查询商品并校验名称与价格（id 和期望值都来自变量池）
   request:
     method: GET
-    path: /products/${product_id}         # product_id 由 conftest 的 existing_product 提供，任何进程都有
+    path: /products/${product_id}         # product_id 由 conftest 的 existing_product 提供
   expect_status: 200
   expect:
-    $.title: ${product_title}             # 期望值也能用占位符：和上面 path 同源，必然一致
+    $.name: ${product_name}               # 期望值也能用占位符：和上面 path 同源，必然一致
     $.price: ${product_price}
 
 - case: 密码错误登录失败
@@ -66,13 +62,13 @@
     method: POST
     path: /auth/login
     json:
-      email: john@mail.com
+      email: ${email}
       password: wrong_password
   expect_status: 401
   expect:
     $.message: Unauthorized
 
-# 第 8 周：签名演示。服务端不校验签名（会忽略不认识的 sign 参数），
+# 第 8 周：签名演示。mock 不校验签名（会忽略不认识的 sign 参数），
 # 但日志里能看到 sign 被算出来并真的发出去了 —— 这就是"框架支持签名"的证据。
 - case: 带签名查询商品列表
   request:
@@ -83,4 +79,5 @@
   sign:
     secret: my_secret          # 真实项目应从配置/环境变量读，不要写死在这里
   expect_status: 200
-  # 不写 expect：列表数据是公共环境共享的，断言具体字段随时会变红
+  expect:
+    "@length": 2               # fixture 至少造 2 条，这条才有意义

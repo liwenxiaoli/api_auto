@@ -3,14 +3,11 @@
     method: POST
     path: /auth/login
     json:
-      email: john@mail.com
-      password: changeme
+      email: ${email}
+      password: ${password}
   expect_status: 201
   extract:
     my_token: $.access_token
-
-
-
 
 - case: 查个人信息
   request:
@@ -20,9 +17,4 @@
         Authorization: "Bearer ${token}"
   expect_status: 200
   expect:
-    $.email: john@mail.com
-
-
-
-
-
+    $.email: ${email}

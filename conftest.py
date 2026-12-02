@@ -128,7 +128,7 @@ def token(client):
 
 @pytest.fixture(scope="session")
 def existing_product(client, ctx, token):
-    """造一个商品并把 id 塞进变量池 —— 让下游用例不必依赖「创建商品」那条。
+    """造 2 条商品把 id / 名称 / 价格塞进变量池 —— 让下游用例不必依赖「创建商品」那条。
 
     为什么需要它：
         product_id 原先靠「创建商品」用例的第 ④ 步 extract 提供，于是任何
@@ -136,43 +136,44 @@ def existing_product(client, ctx, token):
         KeyError: 占位符 ${product_id} 没有值。
         把"造前置数据"搬到 fixture 后，用例变成自包含：选中谁都能独立跑。
 
-    为什么不加 autouse=True：
-        加了会让所有用例（含只能跑 mock 环境的 3 条 db 用例）都先建商品，
-        而 mock 服务的表结构是 name/price/stock，跟公网的
-        title/description/categoryId/images 不一样，必然报错。
-        正确做法是在需要它的测试函数参数里写上 existing_product。
+    为什么造 2 条（2026-12-02 从 1 条改成 2 条）：
+        分页用例要断言"第二页拿到的是另一条"，库里只有 1 条时 offset=1 会返回空数组，
+        断言就成了"我什么都没测到"。两条是最小的可分页集合。
+        价格特意给 99 和 150：既覆盖"小于 100 被 price_min 过滤掉"，也覆盖"边界之上能留下"。
 
     为什么这里用 f-string 而不是 ${}：
         这是 Python 代码不是 yaml，token 和 pid 都已经在手边，直接拼最直观；
         也不依赖 init_context 的执行先后（json 里的 ${random_str(6)} 仍然由
         client.request 自动渲染，见 common/client.py:30）。
     """
-    resp = client.post(
-        "/products/",
-        headers={"Authorization": f"Bearer {token}"},
-        json={
-            "title": "auto-fixture-${random_str(6)}",
-            "price": 99,
-            "description": "由 conftest fixture 造的前置数据，跑完自动删除",
-            "categoryId": 1,
-            "images": ["https://placeimg.com/640/480/any"],
-        },
-    )
-    assert resp.status_code == 201, f"前置数据没造出来：{resp.status_code} {resp.text}"
+    seeds = []
+    for price in (99, 150):
+        resp = client.post(
+            "/products",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "name": "auto-fixture-${random_str(6)}",
+                "price": price,
+                "stock": 10,
+            },
+        )
+        assert resp.status_code == 201, f"前置数据没造出来：{resp.status_code} {resp.text}"
+        seeds.append(resp.json())
 
-    data = resp.json()
-    pid = data["id"]
-    ctx.set("product_id", pid)
-    ctx.set("product_title", data["title"])
-    ctx.set("product_price", data["price"])      # ← 补这行
+    first, second = seeds
+    ctx.set("product_id", first["id"])
+    ctx.set("product_name", first["name"])
+    ctx.set("product_price", first["price"])
+    ctx.set("product_id_2", second["id"])
 
-    ctx.add_cleanup({
-        "method": "DELETE",
-        "path": f"/products/{pid}",
-        "headers": {"Authorization": f"Bearer {token}"},
-    })
-    logger.info("前置数据已就绪：product_id = %s", pid)
-    return pid
+    for item in seeds:
+        ctx.add_cleanup({
+            "method": "DELETE",
+            "path": f"/products/{item['id']}",
+            "headers": {"Authorization": f"Bearer {token}"},
+        })
+    logger.info("前置数据已就绪：product_id = %s, product_id_2 = %s", first["id"], second["id"])
+    return first["id"]
 
 
 @pytest.fixture

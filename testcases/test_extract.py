@@ -14,6 +14,9 @@ from common.yaml_util import load_cases
 
 CASES = load_cases("extract_cases.yaml")
 
+# 模块级标记：整份 yaml 都跑本地 mock（靶子已从公网迁过来，2026-12-02）
+pytestmark = pytest.mark.mock
+
 
 @allure.feature("extract 机制")
 class TestExtract:
