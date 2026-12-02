@@ -7,9 +7,9 @@
 [escuelajs](https://api.escuelajs.co)，该站 2026-11-26 起 TLS 失效，
 现已把**全部用例迁到自建的本地 mock 服务**（`mock/app.py`，Flask + SQLite），项目自包含、可复现。
 
-**41 条用例，接口用例全部数据驱动**：用例只描述"调什么、期望什么"，执行逻辑写在框架里。
+**49 条用例，接口用例全部数据驱动**：用例只描述"调什么、期望什么"，执行逻辑写在框架里。
 
-其中 3 条是**数据库校验用例**（`test_db.py`）：除了断言接口响应，还会绕过接口直连数据库，
+其中 6 条是**数据库校验用例**（`test_db.py`）：除了断言接口响应，还会绕过接口直连数据库，
 确认数据真的落库了 —— 跑这部分需要先启动本地 mock 服务（见文末"数据库校验"章节）。
 
 另有 4 条挂了**结构契约校验**（`schemas/*.json`）：整份响应必须符合声明的 JSON Schema，
@@ -21,7 +21,7 @@
 | `test_product.py` | `data/product_cases.yaml` | 8（分页、关键字、详情、404、创建+查询） |
 | `test_extract.py` | `data/extract_cases.yaml` | 6（extract 关联 + 热加载 + 清理） |
 | `test_price.py` | `data/price_cases.yaml` | 6（等价类 + 边界值：负数/零/非数字/上限/上限+1/超大数） |
-| `test_db.py` | `data/db_cases.yaml` | 3（**数据库校验**：创建查得到、删除查不到、删不存在的返 404） |
+| `test_db.py` | `data/db_cases.yaml` | 6（**数据库校验**：创建查得到、删除查不到、删不存在/重复删/删后查 404、**三条失败不落库**） |
 | `test_sign.py` | — | 7（签名工具单测，不联网） |
 | `test_my_first.py` | — | 4（第 1 课手写用例，保留作对比） |
 | `test_practice.py` | `data/practice.yaml` | 2（闭卷重建练习，保留作对比） |
@@ -55,9 +55,9 @@ python run.py
 python run.py --env=test
 python run.py --case testcases/test_extract.py
 
-# 全部用例都跑本地 mock（41 条），必须先起服务：
+# 全部用例都跑本地 mock（49 条），必须先起服务：
 python mock/app.py                    # 终端 A，看到 Running on http://127.0.0.1:5000
-pytest --env=mock                     # 终端 B，全量 41 条
+pytest --env=mock                     # 终端 B，全量 49 条
 pytest -m mock --env=mock             # 只跑打了 mock 标记的（相当于全量，除 7 条纯函数单测）
 pytest -m smoke --env=mock            # 只跑冒烟 5 条
 ```
@@ -86,7 +86,7 @@ pytest -m smoke --env=mock            # 只跑冒烟 5 条
 ```bash
 pytest -m smoke          # 只跑标了 smoke 的（当前 5 条）
 pytest -m "not smoke"    # 跑其余的（36 条）
-pytest --env=mock        # 全量 41 条（先起 mock 服务）
+pytest --env=mock        # 全量 49 条（先起 mock 服务）
 
 # mock 标记：迁移期用来圈定"能跑本地 mock 的用例"，
 # 现在 34 条接口用例都已在 mock 上，只剩 7 条纯函数单测不带这个标记。
@@ -252,12 +252,12 @@ python run.py --open      # 出完自动起本地服务并打开浏览器（推�
 ## CI：GitHub Actions（分层跑）
 
 CI 不是"把用例全跑一遍"。**高频的检查必须便宜，否则没人等它，红了也就没人看。**
-所以同一批 41 条用例按 marker 切两层，用两条命令跑：
+所以同一批 49 条用例按 marker 切两层，用两条命令跑：
 
 | 层 | 文件 | 触发时机 | 跑哪些 | 耗时 | 红了怎么办 |
 |---|---|---|---|---|---|
 | 冒烟 | `.github/workflows/smoke.yml` | 每次 push / 提 PR | `-m "smoke and mock" --env=mock` → 5 条 | ~15 秒 | **拦住合并** |
-| 回归 | `.github/workflows/api-test.yml` | 每天 10:00 + 网页手动点 | `--env=mock --reruns 2` → 41 条 | ~30 秒 | 发通知，不拦合 |
+| 回归 | `.github/workflows/api-test.yml` | 每天 10:00 + 网页手动点 | `--env=mock --reruns 2` → 49 条 | ~30 秒 | 发通知，不拦合 |
 
 设计要点：
 
@@ -269,7 +269,7 @@ CI 不是"把用例全跑一遍"。**高频的检查必须便宜，否则没人�
 - **回归必须重试，冒烟不重试**：回归连公网，超时/限流/5xx 是常态（`--reruns 2 --reruns-delay 1`
   只治外部抖动，断言失败重试也白搭）；冒烟只跑主干，它红了就是真红了，重试只会掩盖问题。
 - **回归也必须起 mock**：CI 上先 `python mock/app.py &` 并轮询 `/products` 直到 200，
-  再跑 `--env=mock` 全量。没有真实服务，41 条会全变成 `ConnectionError`。
+  再跑 `--env=mock` 全量。没有真实服务，49 条会全变成 `ConnectionError`。
 - 失败也上传报告：`if: always()` 保证 artifact 里能看到挂在哪一条。
 - Python 版本跟本地 `.venv` 对齐（3.13），避免"本地绿、CI 红"这种最难查的问题。
 
@@ -458,7 +458,7 @@ order_no: "${timestamp()}"         # 时间戳
 
 ### 另外几个坑
 
-- `case.get("schema")` 必须用 `get`：41 条里只有 4 条挂 schema，用方括号会让其余 37 条全 `KeyError`
+- `case.get("schema")` 必须用 `get`：49 条里只有 4 条挂 schema，用方括号会让其余 37 条全 `KeyError`
 - schema 放在 expect **之前**：结构错了，`$.category.name` 取不到会报"不应为空"，把你引去查业务逻辑，
   实际是结构变了 —— 前一道门是后一道门的前提（跟 `assert_db` 里"先确认查得到再比对"同一个道理）
 - 空数组 `[]` 永远通过 `items` 校验（应用 0 次）。拦"列表莫名其妙返回空"要靠 `@not_empty`，schema 管不了
