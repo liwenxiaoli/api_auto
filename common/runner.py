@@ -68,6 +68,16 @@ def run_case(client, case, ctx):
 
     req = case["request"]
 
+    # ⓪ 用例级变量（第 4 课补）：让"同一条用例里多处引用的随机值"只算一次。
+    #    yaml 写法：
+    #        vars:
+    #          case_name: fail-name-${random_str(6)}
+    #    为什么需要它：${random_str(6)} 每渲染一次就重新算一次。
+    #    请求里写一个、db_assert 的 SQL 里再写一个，会得到两个不同的串 →
+    #    查库永远查不到 → expect: null 永远成立 → 用例绿得毫无理由。
+    for key, value in (case.get("vars") or {}).items():
+        ctx.set(key, ctx.render(value))
+
     # 只把 yaml 里写了的字段传给 requests，没写的不要传 None（会污染请求）
     kwargs = {}
     if req.get("params"):

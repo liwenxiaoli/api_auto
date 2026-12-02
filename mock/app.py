@@ -173,6 +173,14 @@ def create_product():
     data = request.get_json()
 
     # ── 参数校验（2026-11-26 补：原来一个校验都没有，负数/0/"abc"/1e12 全能 201 入库）──
+    # ⓪ name 必填且非空（2026-12-02 补）
+    #    原来直接写 data["name"]：缺 name 时 KeyError → 500（不是 400）；
+    #    空串 "" 也能过，于是库里多出一条没有名字的商品。
+    #    判断"有没有"用 is not None 不行 —— 空串和空白串也是没有名字。
+    name = data.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return jsonify({"error": "name 必填且不能为空"}), 400
+
     price = data.get("price")            # 用 get 不用 []：没传 price 时是 None，不会 KeyError 变 500
 
     # ① 必须是数字。bool 要单独排掉 —— isinstance(True, int) 是 True，Python 里 bool 是 int 子类
@@ -191,14 +199,14 @@ def create_product():
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO products (name, price, stock) VALUES (?,?,?)",
-        (data["name"], data["price"], data.get("stock", 0)),
+        (name, data["price"], data.get("stock", 0)),
     )
     conn.commit()                 # 落笔！不写就变"幽灵商品"
     new_id = cur.lastrowid
 
     return jsonify({
         "id": new_id,
-        "name": data["name"],
+        "name": name,
         "price": data["price"],
         "stock": data.get("stock", 0),
     }), 201

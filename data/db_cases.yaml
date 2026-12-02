@@ -64,3 +64,52 @@
     method: DELETE
     path: /products/${db_product_id}
   expect_status: 404
+
+
+# ── 第 4 课：写操作失败之后，数据留下什么 ─────────────────────────────
+# 三条的共同判据：接口说"失败"不算证据，库里干净才算。
+# 反查键要挑"这次请求独有的那个值"：
+#   缺 name 时没法用 name 反查 —— 请求里根本没这个字段，用 87654 这个罕见价格当指纹。
+
+- case: 创建缺 name 应返回 400 且库中无残留
+  feature: 数据一致性
+  story: 创建失败
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json: {price: 87654}          # 故意不传 name。价格当指纹，必须挑正常商品不会用的值
+  expect_status: 400              # 缺必填 = 请求本身不合法，与 auth 的"缺 password"同判据
+  db_assert:
+    sql: SELECT id FROM products WHERE price = 87654
+    expect: null                  # 关键：查不到。若实现先 INSERT 后校验，这里红
+
+
+- case: 创建时 name 为空串应返回 400 且库中无残留
+  feature: 数据一致性
+  story: 创建失败
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json: {name: "", price: 87655}   # 空串是"填了但等于没填"，不是缺字段，属另一个等价类
+  expect_status: 400
+  db_assert:
+    sql: SELECT id FROM products WHERE price = 87655
+    expect: null                  # 修复前这里是 201 且库里真多一条没名字的商品
+
+
+- case: 创建时 price 非法应返回 400 且库中无残留
+  feature: 数据一致性
+  story: 创建失败
+  marks: [mock]
+  vars:
+    case_name: fail-price-neg-${random_str(6)}   # 只算一次，请求与查库共用（见 runner 步骤 ⓪）
+  request:
+    method: POST
+    path: /products
+    json: {name: "${case_name}", price: -1}
+  expect_status: 400
+  db_assert:
+    sql: SELECT id FROM products WHERE name = '${case_name}'
+    expect: null                  # 随机串只算一次，否则两处不同 → 永远查不到 → 假绿
