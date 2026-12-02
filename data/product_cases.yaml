@@ -146,3 +146,18 @@
   expect_status: 400
   expect:
     $.error: {contains:  price_min }
+
+- case: 价格上下限相等（单点查询）
+  story: 边界
+  request:
+    method: GET
+    path: /products
+    params:
+      name: auto-fixture
+      price_min: 99
+      price_max: 99
+  expect_status: 200
+  expect:
+    "@length": 1
+    $[0].price: 99
+
