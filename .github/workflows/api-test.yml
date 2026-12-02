@@ -1,9 +1,14 @@
 name: 全量回归测试（定时）
 
 # 分层策略（两层，不是两套用例）：
-#   冒烟层 smoke.yml  → 每次 push / PR，只跑 smoke 5 条，约 15 秒，红了拦住不许合
-#   回归层 本文件     → 每天定时 + 手动，跑 not mock 全量 31 条，红了发通知不拦合
-# 这里不再响应 push：否则一次提交会同时触发冒烟和全量，分层就白做了
+#   冒烟层 smoke.yml  → 每次 push / PR，只跑 smoke+mock 那几条，约 15 秒，红了拦住不许合
+#   回归层 本文件     → 每天定时 + 手动，跑 mock 全量，红了发通知不拦合
+# 这里不响应 push：否则一次提交会同时触发冒烟和全量，分层就白做了
+#
+# 靶子变更（2026-12-02）：
+#   原来跑 -m "not mock" 打公网 escuelajs，该站 2026-11-26 起 TLS 失效，全量必红。
+#   现在统一跑本地 mock。仍有 20 条（product/extract/practice/test_my_first）写在公网语义上，
+#   待迁移到 mock 后，把下面的 -m mock 去掉即可恢复"全量"语义。
 on:
   schedule:
     - cron: '0 2 * * *'     # 每天定时跑（UTC 时间 2:00 = 北京时间 10:00）
@@ -27,36 +32,37 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: 跑全量回归
-        env:
-          PYTHONIOENCODING: utf-8      # 不然 Windows 之外的环境也可能被编码坑到
-        run: |
-          python -m pytest testcases -m "not mock" -n 4 \
-            --reruns 2 --reruns-delay 1 \
-            --alluredir=allure-results \
-            --html=report.html --self-contained-html
-        # -m "not mock"        排除 3 条只能跑本地 mock 服务的用例（CI 上没有 127.0.0.1:5000）
-        # -n 4                 4 个进程并发（pytest-xdist），31 条从 12.7s 降到 6.5s
-        # --reruns 2           只重试失败项；外部抖动（超时/限流/5xx）才治得好，断言失败重试也白搭
-        # --reruns-delay 1     重试前等 1 秒，给对面服务器喘口气
-
-
-
       - name: 启动 mock 服务
         run: |
           python mock/app.py > mock.log 2>&1 &
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:5000/products > /dev/null; then
               echo "mock 已就绪"
-              break
+              exit 0
             fi
             sleep 0.5
           done
+          echo "mock 启动超时"
+          cat mock.log
+          exit 1
 
-      - name: 跑数据库校验用例
+      - name: 跑全量回归
+        env:
+          PYTHONIOENCODING: utf-8      # 不然 Windows 之外的环境也可能被编码坑到
         run: |
-          python -m pytest -m mock --env=mock -q --alluredir=allure-results-mock
-          
+          python -m pytest -m mock --env=mock \
+            --reruns 2 --reruns-delay 1 \
+            --alluredir=allure-results \
+            --html=report.html --self-contained-html
+        # -m mock            只跑能在本地 mock 上跑的用例（已迁移 14 条）
+        # --env=mock         靶子指到 127.0.0.1:5000
+        # 不加 -n 并发：mock 用例要连同一个 shop.db 做数据库断言，并发跑会互相干扰。
+        #   并发是为了对付"网络往返慢"，本地服务往返 <1ms，并发收益为零。
+        # --reruns 2         只重试失败项：断言失败重试也白搭，治的是环境抖动
+
+      - name: mock 日志（失败时才输出）
+        if: failure()
+        run: cat mock.log
 
       - name: 上传报告
         if: always()          # 关键：失败也要上传，否则不知道是哪条挂的
@@ -66,6 +72,3 @@ jobs:
           path: |
             report.html
             allure-results
-            allure-results-mock
-
-   

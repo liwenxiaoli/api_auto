@@ -62,8 +62,43 @@ def init_db():
 
 @app.route("/auth/login", methods=["POST"])
 def login():
-    """框架 conftest 的 token fixture 会调它。返回假 token 即可，不校验账号。"""
+    """登录：会成功，也会拒绝。
+
+    为什么不能"永远返回 201"：如果登录永远成功，那"密码错误"和"缺字段"两条用例
+    就永远测不到真东西 —— 一个不会失败的校验等于没有校验。
+    """
+    data = request.get_json() or {}          # 传了非 JSON 时 get_json() 会返回 None，用 or {} 兜住
+    email = data.get("email")
+    password = data.get("password")
+
+    # ① 缺字段 → 400。这是"请求格式不合法"，不是"身份不对"，所以不能用 401
+    if not email or not password:
+        return jsonify({"message": "email 和 password 必填"}), 400
+
+    # ② 密码不对 → 401。真实项目这里要比对数据库里的哈希，测试替身用固定密码即可
+    if password != "mock123":
+        return jsonify({"message": "Unauthorized"}), 401
+
+    # ③ 成功 → 201 + token（沿用 escuelajs 的习惯，创建出 token 算新建资源）
     return jsonify({"access_token": "mock-token-for-test"}), 201
+
+
+@app.route("/auth/profile", methods=["GET"])
+def profile():
+    """带 token 查当前用户。给 test_auth 提供两个分支：有 token（200）/ 没 token（401）。
+
+    为什么要有 401 这一支：无 token 的用例是"鉴权"这条分支的唯一代表，
+    少了它，整套用例都在证明"有权限时能查"，没一条证明"没权限时会被挡"。
+    """
+    auth = request.headers.get("Authorization", "")   # 没这个头时得到空字符串，不是 None
+
+    # 前缀判断而不是等值判断：真实 token 每次都不同，只能校验格式
+    if not auth.startswith("Bearer ") or not auth[7:].strip():
+        return jsonify({"error": "unauthorized"}), 401
+
+    # 读资源用 200；201 表示"新建了一个资源"，只有 POST 创建才用它
+    # id 字段是必须有的：真实接口返回的用户一定有标识，"拿到的确实是某个用户"才有可断言的依据
+    return jsonify({"id": 1, "email": "mock@mail.com", "name": "Mock User"}), 200
 
 
 @app.route("/products", methods=["GET"])

@@ -7,30 +7,35 @@
 #   expect_status  期望状态码（也可以写 [400, 404] 表示多个都算对）
 #   extract        从响应里取值存进变量池，如 {token: $.access_token}
 #   expect         断言，三种写法：
-#                    $.email: john@mail.com        取出来等于这个值
-#                    $.price: {gt: 0}              高级断言 contains/not_empty/gt/lt
-#                    "@length": 1                  对整份响应断言（@ 必须加引号）
+#                    $.email: xxxx            取出来等于这个值
+#                    $.price: {gt: 0}          高级断言 contains/not_empty/gt/lt
+#                    "@length": 1              对整份响应断言（@ 必须加引号）
+#
+# marks 说明：这批用例原本打 escuelajs 公网，站点 TLS 故障后整体迁到本地 mock。
+#   mock 标记 = "能在 --env=mock 上跑"，CI 靠它选中这批用例。
+# 账号一律写 ${email} / ${password}，由 conftest 从 config/config.yaml 注入 —— 换环境不改用例。
 
 - case: 正确账号登录成功
   story: 登录
-  marks: [smoke]
+  marks: [smoke, mock]
   request:
     method: POST
     path: /auth/login
     json:
-      email: john@mail.com
-      password: changeme
+      email: ${email}
+      password: ${password}
   expect_status: 201
   expect:
     $.access_token: {not_empty: true}      # 登录成功却没 token，是最该发现的 bug
 
 - case: 密码错误登录失败
   story: 登录
+  marks: [mock]
   request:
     method: POST
     path: /auth/login
     json:
-      email: john@mail.com
+      email: ${email}
       password: wrong_password
   expect_status: 401
   expect:
@@ -38,7 +43,7 @@
 
 - case: 用 token 访问个人信息
   story: 鉴权
-  marks: [smoke]
+  marks: [smoke, mock]
   request:
     method: GET
     path: /auth/profile
@@ -46,11 +51,12 @@
       Authorization: "Bearer ${token}"     # token 由 conftest 的 init_context 提前放进变量池
   expect_status: 200
   expect:
-    $.email: john@mail.com
+    $.email: ${email}
     $.id: {not_empty: true}
 
 - case: 不带 token 访问受保护接口
   story: 鉴权
+  marks: [mock]
   request:
     method: GET
     path: /auth/profile
@@ -58,12 +64,14 @@
 
 - case: 请求体本身不合法
   story: 请求
+  marks: [mock]
   request:
     method: POST
     path: /auth/login
     json:
-      email: john@mail.com
-  expect_status: 401
+      email: ${email}                     # 这条的重点是"缺 password"，email 是什么不重要
+  expect_status: 400
   expect:
-    $.message: Unauthorized
-    $.statusCode: 401
+    $.message: {contains: 必填}
+    # 这里原来还有一行 $.statusCode: 401 —— 删掉：
+    # 那是 escuelajs 特有的响应字段，mock 没有，留着就是把用例绑死在某个站点上

@@ -64,6 +64,10 @@ def init_context(ctx, token):
     "登录拿 token" 这种公共前置，交给框架做，用例只管自己的业务。
     """
     ctx.set("token", token)
+    # 账号也注入变量池：yaml 里写 ${email} / ${password}，换环境只改 config/config.yaml。
+    # 之前账号写死在 yaml 里（john@mail.com），一换到 mock 环境就整片红 —— 这就是"配置硬编码"的代价。
+    ctx.set("email", settings.user["email"])
+    ctx.set("password", settings.user["password"])
     return ctx
 
 

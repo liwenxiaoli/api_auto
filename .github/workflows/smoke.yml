@@ -1,7 +1,13 @@
 name: 冒烟测试
 
-
-
+# 分层策略：
+#   冒烟层 本文件       → 每次 push / PR，只跑 smoke+mock 那几条，十几秒出结论，红了拦住不许合
+#   回归层 api-test.yml → 每天定时跑 mock 全量
+#
+# 靶子为什么是本地 mock：
+#   原来打的是公网站 escuelajs，2026-11-26 起该站 TLS 证书失效（alert 112），整片红。
+#   与其加 verify=False 把故障伪装成通过，不如把靶子换成自己能控制的 mock 服务。
+#   详见 docs/用例设计第1课-等价类与边界值.md「事故记录」。
 on:
   push:
     branches: [main]
@@ -24,6 +30,26 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: 启动 mock 服务
+        run: |
+          python mock/app.py > mock.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:5000/products > /dev/null; then
+              echo "mock 已就绪"
+              exit 0
+            fi
+            sleep 0.5
+          done
+          echo "mock 启动超时"
+          cat mock.log
+          exit 1
+
       - name: 跑冒烟
         run: |
-          python -m pytest -m "smoke and not mock" -q --reruns 2 --reruns-delay 1
+          python -m pytest -m "smoke and mock" --env=mock -q --reruns 2 --reruns-delay 1
+        # --env=mock      靶子指到 127.0.0.1:5000（见 config/config.yaml）
+        # smoke and mock  两个标记同时具备才跑：冒烟集里只有已迁到 mock 的那几条
+
+      - name: mock 日志（失败时才输出）
+        if: failure()
+        run: cat mock.log
