@@ -3,10 +3,11 @@
 ![冒烟测试](https://github.com/liwenxiaoli/api_auto/actions/workflows/smoke.yml/badge.svg)
 ![全量回归](https://github.com/liwenxiaoli/api_auto/actions/workflows/api-test.yml/badge.svg)
 
-用 `requests + pytest + yaml` 搭的接口自动化框架，练手站点是
-[escuelajs](https://api.escuelajs.co)（一个公开的 REST 示例 API，支持登录、商品增删改查）。
+用 `requests + pytest + yaml` 搭的接口自动化框架。靶子最初是公开练习站
+[escuelajs](https://api.escuelajs.co)，该站 2026-11-26 起 TLS 失效，
+现已把**全部用例迁到自建的本地 mock 服务**（`mock/app.py`，Flask + SQLite），项目自包含、可复现。
 
-**35 条用例，接口用例全部数据驱动**：用例只描述"调什么、期望什么"，执行逻辑写在框架里。
+**41 条用例，接口用例全部数据驱动**：用例只描述"调什么、期望什么"，执行逻辑写在框架里。
 
 其中 3 条是**数据库校验用例**（`test_db.py`）：除了断言接口响应，还会绕过接口直连数据库，
 确认数据真的落库了 —— 跑这部分需要先启动本地 mock 服务（见文末"数据库校验"章节）。
@@ -16,9 +17,10 @@
 
 | 用例文件 | 数据文件 | 条数 |
 |---|---|---|
-| `test_auth.py` | `data/auth_cases.yaml` | 4（登录成功/失败、带 token、不带 token） |
-| `test_product.py` | `data/product_cases.yaml` | 8（分页、关键字、详情、异常、创建+查询） |
+| `test_auth.py` | `data/auth_cases.yaml` | 5（登录成功/失败、缺字段、带 token、不带 token） |
+| `test_product.py` | `data/product_cases.yaml` | 8（分页、关键字、详情、404、创建+查询） |
 | `test_extract.py` | `data/extract_cases.yaml` | 6（extract 关联 + 热加载 + 清理） |
+| `test_price.py` | `data/price_cases.yaml` | 6（等价类 + 边界值：负数/零/非数字/上限/上限+1/超大数） |
 | `test_db.py` | `data/db_cases.yaml` | 3（**数据库校验**：创建查得到、删除查不到、删不存在的返 404） |
 | `test_sign.py` | — | 7（签名工具单测，不联网） |
 | `test_my_first.py` | — | 4（第 1 课手写用例，保留作对比） |
@@ -30,8 +32,8 @@
 # 装依赖（系统 Python 已装全的话可跳过）
 pip install -r requirements.txt
 
-# 跑全部用例
-pytest
+# 跑全部用例（必须先起 mock 服务，见上方命令）
+pytest --env=mock
 
 # 只跑登录模块
 pytest testcases/test_auth.py
@@ -42,27 +44,26 @@ pytest -m smoke
 # 跑回归（冒烟以外的全部）
 pytest -m "not smoke"
 
-# 切环境跑（dev / test，配置在 config/config.yaml）
-pytest --env=test
+# 切环境跑（配置在 config/config.yaml；dev/test 已不可用，日常用 mock）
+pytest --env=mock
 
-# 并发跑（4 个进程；实测 12.7s → 6.5s。默认 load 分发即可，不依赖用例顺序）
-pytest -n 4
+# 并发（实测 12.7s → 6.5s）—— 但 mock 全量不要并发，共享 shop.db 会互相干扰
+pytest -n 4 -m "not smoke"
 
 # 一键跑 + 出 Allure 报告（推荐：会先清掉上一轮的旧结果）
 python run.py
 python run.py --env=test
 python run.py --case testcases/test_extract.py
 
-# 数据库校验用例只能跑本地 mock，所以要单独一条命令跑：
-# 先另开一个终端启动本地 mock 服务并保持运行
-python mock/app.py                    # 看到 Running on http://127.0.0.1:5000
-pytest -m mock --env=mock             # 3 条数据库校验用例
-pytest -m "not mock"                  # 其余 32 条（公网，不需要 mock）
+# 全部用例都跑本地 mock（41 条），必须先起服务：
+python mock/app.py                    # 终端 A，看到 Running on http://127.0.0.1:5000
+pytest --env=mock                     # 终端 B，全量 41 条
+pytest -m mock --env=mock             # 只跑打了 mock 标记的（相当于全量，除 7 条纯函数单测）
+pytest -m smoke --env=mock            # 只跑冒烟 5 条
 ```
 
-> ⚠️ 两套环境**不能合成一条命令**：`--env` 一次只能选一个 base_url，
-> 而 db 三条的表结构是 mock 私有的（`name/price/stock`），打到公网必然 500。
-> 所以用 marker 把用例拆开、分两次跑。
+> ⚠️ 先起 mock 再跑：`--env=mock` 只是把 base_url 指到 `127.0.0.1:5000`，
+> 服务没起会得到一堆 `ConnectionError`。
 
 > ⚠️ mock 服务**只开一个**：多个进程同时读写同一个 `shop.db` 会撞 SQLite 写锁，
 > 报 `database is locked` / `unable to open database file`。
@@ -84,12 +85,12 @@ pytest -m "not mock"                  # 其余 32 条（公网，不需要 mock�
 
 ```bash
 pytest -m smoke          # 只跑标了 smoke 的（当前 5 条）
-pytest -m "not smoke"    # 跑其余的（29 条）
-pytest                   # 全量 35 条
+pytest -m "not smoke"    # 跑其余的（36 条）
+pytest --env=mock        # 全量 41 条（先起 mock 服务）
 
-# 同一套机制还用来隔离"环境专用用例"：
-pytest -m mock --env=mock   # db 三条（只能跑本地 mock）
-pytest -m "not mock"        # 其余 32 条（公网）
+# mock 标记：迁移期用来圈定"能跑本地 mock 的用例"，
+# 现在 34 条接口用例都已在 mock 上，只剩 7 条纯函数单测不带这个标记。
+pytest -m mock --env=mock
 ```
 
 > `mock` 这个标记名和 `--env=mock` 撞名纯属巧合，两者无关：
@@ -120,11 +121,15 @@ markers =
 多进程并行，把"干等 HTTP 响应"的时间重叠掉：
 
 ```bash
-pytest -n 4                # 日常全量（固定 4 个进程，默认 --dist load）
-pytest -n auto             # 按 CPU 核数自动开工
-pytest -n 4 -m "not mock"  # 并发也能和 -m 叠加
-pytest -n 0                # 退回串行（调试单条 / 打断点 / 看 print 时用）
+pytest -n 4  -m "not smoke"   # 仅限不碰共享库的用例；mock 全量不要并发，见下方警告
+pytest -n auto                # 按 CPU 核数自动开工
+pytest -n 0                   # 退回串行（调试单条 / 打断点 / 看 print 时用）
 ```
+
+> ⚠️ **mock 全量不要加 `-n`**：34 条接口用例共用同一个 `shop.db`，
+> 多个进程会互相删数据、数据库断言互相干扰，还会撞 SQLite 写锁。
+> 并发原本是拿来覆盖"公网 HTTP 往返"的，本地往返 <1ms，收益接近零、风险却是实打实的。
+> CI 已经固定串行。
 
 日常命令就这么记：**`-n 数字` 当成一个开关**，`-n 0` 关掉。
 
@@ -247,12 +252,12 @@ python run.py --open      # 出完自动起本地服务并打开浏览器（推�
 ## CI：GitHub Actions（分层跑）
 
 CI 不是"把用例全跑一遍"。**高频的检查必须便宜，否则没人等它，红了也就没人看。**
-所以同一批 35 条用例按 marker 切两层，用两条命令跑：
+所以同一批 41 条用例按 marker 切两层，用两条命令跑：
 
 | 层 | 文件 | 触发时机 | 跑哪些 | 耗时 | 红了怎么办 |
 |---|---|---|---|---|---|
-| 冒烟 | `.github/workflows/smoke.yml` | 每次 push / 提 PR | `-m "smoke and not mock"` → 5 条 | ~15 秒 | **拦住合并** |
-| 回归 | `.github/workflows/api-test.yml` | 每天 10:00 + 网页手动点 | `-m "not mock" -n 4 --reruns 2` → 32 条 | ~1 分钟 | 发通知，不拦合 |
+| 冒烟 | `.github/workflows/smoke.yml` | 每次 push / 提 PR | `-m "smoke and mock" --env=mock` → 5 条 | ~15 秒 | **拦住合并** |
+| 回归 | `.github/workflows/api-test.yml` | 每天 10:00 + 网页手动点 | `--env=mock --reruns 2` → 41 条 | ~30 秒 | 发通知，不拦合 |
 
 设计要点：
 
@@ -263,8 +268,8 @@ CI 不是"把用例全跑一遍"。**高频的检查必须便宜，否则没人�
   需要公共数据就声明 `existing_product` 这类 fixture——写在参数里，pytest 保证先建好。
 - **回归必须重试，冒烟不重试**：回归连公网，超时/限流/5xx 是常态（`--reruns 2 --reruns-delay 1`
   只治外部抖动，断言失败重试也白搭）；冒烟只跑主干，它红了就是真红了，重试只会掩盖问题。
-- **`not mock` 不能省**：CI 上没有 `127.0.0.1:5000`，那 3 条数据库校验用例必然连不上。
-  显式写出来，别依赖"目前没人给 mock 用例打 smoke 标"这种巧合。
+- **回归也必须起 mock**：CI 上先 `python mock/app.py &` 并轮询 `/products` 直到 200，
+  再跑 `--env=mock` 全量。没有真实服务，41 条会全变成 `ConnectionError`。
 - 失败也上传报告：`if: always()` 保证 artifact 里能看到挂在哪一条。
 - Python 版本跟本地 `.venv` 对齐（3.13），避免"本地绿、CI 红"这种最难查的问题。
 
@@ -453,7 +458,7 @@ order_no: "${timestamp()}"         # 时间戳
 
 ### 另外几个坑
 
-- `case.get("schema")` 必须用 `get`：35 条里只有 4 条挂 schema，用方括号会让其余 31 条全 `KeyError`
+- `case.get("schema")` 必须用 `get`：41 条里只有 4 条挂 schema，用方括号会让其余 37 条全 `KeyError`
 - schema 放在 expect **之前**：结构错了，`$.category.name` 取不到会报"不应为空"，把你引去查业务逻辑，
   实际是结构变了 —— 前一道门是后一道门的前提（跟 `assert_db` 里"先确认查得到再比对"同一个道理）
 - 空数组 `[]` 永远通过 `items` 校验（应用 0 次）。拦"列表莫名其妙返回空"要靠 `@not_empty`，schema 管不了

@@ -7,8 +7,7 @@ name: 全量回归测试（定时）
 #
 # 靶子变更（2026-12-02）：
 #   原来跑 -m "not mock" 打公网 escuelajs，该站 2026-11-26 起 TLS 失效，全量必红。
-#   现在统一跑本地 mock。仍有 20 条（product/extract/practice/test_my_first）写在公网语义上，
-#   待迁移到 mock 后，把下面的 -m mock 去掉即可恢复"全量"语义。
+#   20 条公网语义用例已全部迁到本地 mock，所以这里不再需要 -m 过滤 —— 全量就是 mock。
 on:
   schedule:
     - cron: '0 2 * * *'     # 每天定时跑（UTC 时间 2:00 = 北京时间 10:00）
@@ -50,12 +49,12 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8      # 不然 Windows 之外的环境也可能被编码坑到
         run: |
-          python -m pytest -m mock --env=mock \
+          python -m pytest --env=mock \
             --reruns 2 --reruns-delay 1 \
             --alluredir=allure-results \
             --html=report.html --self-contained-html
-        # -m mock            只跑能在本地 mock 上跑的用例（已迁移 14 条）
-        # --env=mock         靶子指到 127.0.0.1:5000
+        # --env=mock         靶子指到 127.0.0.1:5000（全部 41 条都已迁到 mock）
+        # 不加 -m 过滤         全量 = 41 条；之前的 -m mock 是迁移期的临时收窄
         # 不加 -n 并发：mock 用例要连同一个 shop.db 做数据库断言，并发跑会互相干扰。
         #   并发是为了对付"网络往返慢"，本地服务往返 <1ms，并发收益为零。
         # --reruns 2         只重试失败项：断言失败重试也白搭，治的是环境抖动
