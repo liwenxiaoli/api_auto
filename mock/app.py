@@ -208,7 +208,7 @@ def create_product():
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO products (name, price, stock) VALUES (?,?,?)",
-        (name, data["price"], stock),
+        (name, price, stock),
     )
     conn.commit()                 # 落笔！不写就变"幽灵商品"
     new_id = cur.lastrowid
@@ -216,7 +216,7 @@ def create_product():
     return jsonify({
         "id": new_id,
         "name": name,
-        "price": data["price"],
+        "price": price,
         "stock": stock,
     }), 201
 
