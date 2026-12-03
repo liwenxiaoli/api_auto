@@ -121,7 +121,17 @@
       price: 100
   expect_status: 400
 
-
+- case: 创建商品name为数字
+  story: 边界与异常输入
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: 123
+      price: 50
+      stock: 3
+  expect_status: 400
 
 - case: 创建商品price为布尔值
   marks: [mock]
@@ -146,3 +156,78 @@
   expect_status: 200
   expect:
     "@length": 0
+
+# ── stock 校验（2026-12-03 补）──
+# 原来 stock 一个校验都没有：-5 能 201 入库。库存为负数在业务上不存在，
+# 而且会污染下游（扣减后更负、库存预警永远亮、报表求和变小）。
+# 判断标准与 price 保持一致：同一接口对同类错误（负数/类型不对）的处理必须一样。
+
+- case: 创建商品stock为负数
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-stock-neg-${random_str(8)}"
+      price: 100
+      stock: -1
+  expect_status: 400
+
+- case: 创建商品stock为非数字
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-stock-nan-${random_str(8)}"
+      price: 100
+      stock: "abc"
+  expect_status: 400
+
+# 这条最容易漏：校验写太严会把"不传"也拒掉，老客户端全崩。
+# 可选字段的正确姿势是"缺省给默认值，传了才校验"。
+- case: 创建商品不传stock应视为0
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-stock-none-${random_str(8)}"
+      price: 100
+  expect_status: 201
+  extract:
+    no_stock_id: $.id
+  expect:
+    $.stock: 0
+  cleanup:
+    method: DELETE
+    path: /products/${no_stock_id}
+
+# 下面两条是变异测试补出来的（2026-12-03）：去掉 bool 排除 / 整数要求时全绿，
+# 说明"负数"之外的两种非法输入没人守。库存是件数，1.5 件和 true 件都不成立。
+- case: 创建商品stock为布尔值
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-stock-bool-${random_str(8)}"
+      price: 100
+      stock: true          # 不加引号才是布尔；Python 里 True 是 int 子类，不排掉会被当成 1
+  expect_status: 400
+
+- case: 创建商品stock为小数
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-stock-float-${random_str(8)}"
+      price: 100
+      stock: 3.5           # 库存是件数，没有半件
+  expect_status: 400

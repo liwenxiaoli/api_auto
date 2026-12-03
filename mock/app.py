@@ -195,11 +195,20 @@ def create_product():
     if price > MAX_PRICE:
         return jsonify({"error": f"price 不能超过 {MAX_PRICE}"}), 400
 
+    # ④ stock 可选（缺省 0），传了就必须是非负整数（2026-12-03 补）
+    #    原来完全没有校验：stock=-5 直接 201 入库，库存为负等于"卖出不存在的货"。
+    #    可选字段不能用 is not None 拒绝 —— 不传 stock 是合法请求，老客户端都这么传。
+    #    bool 单独排掉：isinstance(True, int) 是 True，不排的话 stock=true 会被当成 1。
+    #    暂不设上界：没有业务规则，硬编一个数会让"合法但很大"的请求被误拒。
+    stock = data.get("stock", 0)
+    if isinstance(stock, bool) or not isinstance(stock, int) or stock < 0:
+        return jsonify({"error": "stock 必须是非负整数"}), 400
+
     conn = get_conn()
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO products (name, price, stock) VALUES (?,?,?)",
-        (name, data["price"], data.get("stock", 0)),
+        (name, data["price"], stock),
     )
     conn.commit()                 # 落笔！不写就变"幽灵商品"
     new_id = cur.lastrowid
@@ -208,7 +217,7 @@ def create_product():
         "id": new_id,
         "name": name,
         "price": data["price"],
-        "stock": data.get("stock", 0),
+        "stock": stock,
     }), 201
 
 
