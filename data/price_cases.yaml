@@ -108,3 +108,41 @@
 #   price: 1e12  → PyYAML 当成**字符串** "1e12"（YAML 1.1 要求指数形式带小数点或正负号）
 #   结果这条用例和第 3 条"非数字"测的是同一堆，等价类等于少了一类。
 #   正确写法：1000000000000（整数）或 1.0e12 / 1e+12。
+
+
+
+- case: 创建商品name为纯空格
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "   "
+      price: 100
+  expect_status: 400
+
+
+
+- case: 创建商品price为布尔值
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-bool-${random_str(8)}"
+      price: true
+  expect_status: 400
+
+
+
+- case: 价格上限为零应过滤掉全部
+  marks: [ mock ]
+  request:
+    method: GET
+    path: /products
+    params:
+      name: auto-fixture
+      price_max: 0
+  expect_status: 200
+  expect:
+    "@length": 0

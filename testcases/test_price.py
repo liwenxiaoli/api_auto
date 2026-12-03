@@ -18,5 +18,5 @@ CASES = load_cases("price_cases.yaml")
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_price_boundary(client, ctx, case):
+def test_price_boundary(client, ctx, case,existing_product):
     run_case(client, case, ctx)
