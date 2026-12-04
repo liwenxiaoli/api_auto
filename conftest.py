@@ -84,13 +84,22 @@ def cleanup_test_data(client, ctx):
     """
     yield
 
-    if not ctx.pending_cleanups:
-        return
+    # 第一道：逐条删掉用例自己登记的数据（成功的用例才登记）
     for item in ctx.pending_cleanups:
         resp = client.request(
             item["method"], item["path"], headers=item.get("headers") or {}
         )
         logger.info("清理测试数据 %s %s -> %s", item["method"], item["path"], resp.status_code)
+
+    # 第二道：mock 环境兜底清库（2026-12-04 补）
+    #   为什么要这一道：负向用例的清理依赖"我预期失败，所以没写进去"这个假设。
+    #   实测过一次假设被打破的后果 —— 把 price<=0 改坏后，"price 为零"那条
+    #   真的 201 入库了，留下 3 条 auto-zero-*，把 test_价格都是正数 绊红。
+    #   兜底比"相信用例会失败"可靠：不管前面发生什么，最后都是干净的表。
+    #   只在 mock 环境做：真实环境的库里有别人的数据，绝不能整表清空。
+    if settings.env == "mock":
+        resp = client.request("POST", "/reset")
+        logger.info("兜底清库 POST /reset -> %s", resp.status_code)
 
 
 @pytest.fixture(scope="session")
