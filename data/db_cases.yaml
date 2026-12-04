@@ -5,7 +5,8 @@
   request:
     method: POST
     path: /products
-    json: {name: 小米15, price: 4999, stock: 30}
+    json: {name: 小米15, price: 4999, stock: 30, category: electronics
+}
   expect_status: 201
   extract:
     db_product_id: $.id

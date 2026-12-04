@@ -97,6 +97,7 @@
       name: "auto-${random_str(8)}"        # 热加载：每次跑都是新名字
       price: 99
       stock: 10
+      category: electronics
   expect_status: 201
   extract:
     created_product_id: $.id               # 前缀 created_：本文件私有，不覆盖 fixture 塞的 product_id

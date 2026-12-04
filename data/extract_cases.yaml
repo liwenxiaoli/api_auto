@@ -37,6 +37,7 @@
       name: "auto-${random_str(8)}"       # 热加载：跑到这里才现生成一个随机后缀
       price: 88
       stock: 10
+      category: electronics
   expect_status: 201
   extract:
     extract_product_id: $.id              # 前缀 extract_：本文件私有，不和别的文件抢 product_id

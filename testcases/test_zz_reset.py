@@ -21,7 +21,7 @@ def test_reset_能清空商品表(client, ctx):
     # ① 自己造一条数据 —— 不依赖 existing_product，因为本测试马上就要把它们清掉
     created = client.post(
         "/products",
-        json={"name": "reset-probe", "price": 1, "stock": 1},
+        json={"name": "reset-probe", "price": 1, "stock": 1,"category": "electronics"},
         headers=headers,
     )
     assert created.status_code == 201, (

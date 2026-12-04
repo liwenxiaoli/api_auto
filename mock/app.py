@@ -53,7 +53,8 @@ def init_db():
             id    INTEGER PRIMARY KEY,
             name  TEXT,
             price REAL,
-            stock INTEGER
+            stock INTEGER,
+            category TEXT
         )
     """)
     conn.commit()
@@ -204,12 +205,20 @@ def create_product():
     if isinstance(stock, bool) or not isinstance(stock, int) or stock < 0:
         return jsonify({"error": "stock 必须是非负整数"}), 400
 
+    # ⑤ category 必填，且必须是三个枚举值之一
+    #    一个判断覆盖五种错法：None（不传）、123（非字符串）、
+    #    ""、"   "（不在枚举里）、"books"（不在枚举里）
+    category = data.get("category")
+    if not isinstance(category, str) or category not in {"electronics", "clothing", "food"}:
+        return jsonify({"error": "category 必须是 electronics / clothing / food"}), 400
+
     conn = get_conn()
     cur = conn.cursor()
     cur.execute(
-        "INSERT INTO products (name, price, stock) VALUES (?,?,?)",
-        (name, price, stock),
+        "INSERT INTO products (name, price, stock, category) VALUES (?,?,?,?)",
+        (name, price, stock, category),
     )
+
     conn.commit()                 # 落笔！不写就变"幽灵商品"
     new_id = cur.lastrowid
 
@@ -218,6 +227,7 @@ def create_product():
         "name": name,
         "price": price,
         "stock": stock,
+        "category": category,
     }), 201
 
 

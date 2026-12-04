@@ -64,6 +64,7 @@
       name: "auto-max-${random_str(8)}"
       price: 100000
       stock: 10
+      category: electronics
   expect_status: 201
   extract:
     max_price_id: $.id             # 它真的创建成功了，所以要收拾干净
@@ -197,6 +198,7 @@
     json:
       name: "auto-stock-none-${random_str(8)}"
       price: 100
+      category: electronics
   expect_status: 201
   extract:
     no_stock_id: $.id
@@ -230,4 +232,140 @@
       name: "auto-stock-float-${random_str(8)}"
       price: 100
       stock: 3.5           # 库存是件数，没有半件
+  expect_status: 400
+
+
+- case: 创建商品category为electronics
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-cat-${random_str(8)}"
+      price: 100
+      stock: 10
+      category: electronics
+  expect_status: 201
+  extract:
+    cat_id: $.id
+  expect:
+    $.category: electronics
+  cleanup:
+    method: DELETE
+    path: /products/${cat_id}
+
+
+- case: 创建商品category为clothing
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-cat-${random_str(8)}"
+      price: 100
+      stock: 10
+      category: clothing
+  expect_status: 201
+  extract:
+    cat_id: $.id
+  expect:
+    $.category: clothing
+  cleanup:
+    method: DELETE
+    path: /products/${cat_id}
+
+
+- case: 创建商品category为food
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-cat-${random_str(8)}"
+      price: 100
+      stock: 10
+      category: food
+  expect_status: 201
+  extract:
+    cat_id: $.id
+  expect:
+    $.category: food
+  cleanup:
+    method: DELETE
+    path: /products/${cat_id}
+
+
+- case: 创建商品category没有值
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-cat-${random_str(8)}"
+      price: 100
+      stock: 10
+      category:
+  expect_status: 400
+
+
+
+- case: 创建商品category为空串
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-cat-${random_str(8)}"
+      price: 100
+      stock: 10
+      category: ""
+  expect_status: 400
+
+
+
+- case: 创建商品category为纯空白
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-cat-${random_str(8)}"
+      price: 100
+      stock: 10
+      category: "   "
+  expect_status: 400
+
+
+
+- case: 创建商品category为类型错
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-cat-${random_str(8)}"
+      price: 100
+      stock: 10
+      category: 123
+  expect_status: 400
+
+
+- case: 创建商品category为枚举外
+  story: 参数校验
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-cat-${random_str(8)}"
+      price: 100
+      stock: 10
+      category: "books"
   expect_status: 400

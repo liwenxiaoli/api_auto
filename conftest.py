@@ -164,6 +164,8 @@ def existing_product(client, ctx, token):
                 "name": "auto-fixture-${random_str(6)}",
                 "price": price,
                 "stock": 10,
+                "category": "electronics",
+
             },
         )
         assert resp.status_code == 201, f"前置数据没造出来：{resp.status_code} {resp.text}"
