@@ -24,6 +24,7 @@
       name: "auto-neg-${random_str(8)}"
       price: -1
       stock: 10
+      category: electronics
   expect_status: 400          # 预测：拒绝非法价格
 
 - case: 创建商品price为零
@@ -36,6 +37,7 @@
       name: "auto-zero-${random_str(8)}"
       price: 0
       stock: 10
+      category: electronics
   expect_status: 400          # 预测：0 不是合法价格（免费商品应该另有字段表达）
 
 - case: 创建商品price为非数字
@@ -48,6 +50,7 @@
       name: "auto-nan-${random_str(8)}"
       price: "abc"
       stock: 10
+      category: electronics
   expect_status: 400          # 预测：类型不对必须拒
 
 # ── 边界值：上限的两端（mock 里 MAX_PRICE = 100000）──
@@ -84,6 +87,7 @@
       name: "auto-over-${random_str(8)}"
       price: 100001
       stock: 10
+      category: electronics
   expect_status: 400               # 边界外一个单位就该拒 —— 最容易被写成 <= 的那类 off-by-one
 
 # 极端值：它测的不是"越界被拒"（那是上限+1 的活），而是"极大输入不能把服务打崩"。
@@ -98,6 +102,7 @@
       name: "auto-huge-${random_str(8)}"
       price: 10000000000
       stock: 10
+      category: electronics
   expect_status: 400
 
 # ⚠️ YAML 类型坑（2026-11-26 实测踩到）：
@@ -120,6 +125,7 @@
     json:
       name: "   "
       price: 100
+      category: electronics
   expect_status: 400
 
 - case: 创建商品name为数字
@@ -132,6 +138,7 @@
       name: 123
       price: 50
       stock: 3
+      category: electronics
   expect_status: 400
 
 - case: 创建商品price为布尔值
@@ -142,6 +149,7 @@
     json:
       name: "auto-bool-${random_str(8)}"
       price: true
+      category: electronics
   expect_status: 400
 
 
@@ -173,6 +181,7 @@
       name: "auto-stock-neg-${random_str(8)}"
       price: 100
       stock: -1
+      category: electronics
   expect_status: 400
 
 - case: 创建商品stock为非数字
@@ -185,6 +194,7 @@
       name: "auto-stock-nan-${random_str(8)}"
       price: 100
       stock: "abc"
+      category: electronics
   expect_status: 400
 
 # 这条最容易漏：校验写太严会把"不传"也拒掉，老客户端全崩。
@@ -220,6 +230,7 @@
       name: "auto-stock-bool-${random_str(8)}"
       price: 100
       stock: true          # 不加引号才是布尔；Python 里 True 是 int 子类，不排掉会被当成 1
+      category: electronics
   expect_status: 400
 
 - case: 创建商品stock为小数
@@ -232,6 +243,7 @@
       name: "auto-stock-float-${random_str(8)}"
       price: 100
       stock: 3.5           # 库存是件数，没有半件
+      category: electronics
   expect_status: 400
 
 

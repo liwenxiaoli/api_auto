@@ -79,7 +79,7 @@
   request:
     method: POST
     path: /products
-    json: {price: 87654}          # 故意不传 name。价格当指纹，必须挑正常商品不会用的值
+    json: {price: 87654, category: electronics}          # 故意不传 name。价格当指纹，必须挑正常商品不会用的值
   expect_status: 400              # 缺必填 = 请求本身不合法，与 auth 的"缺 password"同判据
   db_assert:
     sql: SELECT id FROM products WHERE price = 87654
@@ -93,7 +93,7 @@
   request:
     method: POST
     path: /products
-    json: {name: "", price: 87655}   # 空串是"填了但等于没填"，不是缺字段，属另一个等价类
+    json: {name: "", price: 87655, category: electronics}   # 空串是"填了但等于没填"，不是缺字段，属另一个等价类
   expect_status: 400
   db_assert:
     sql: SELECT id FROM products WHERE price = 87655
@@ -109,7 +109,7 @@
   request:
     method: POST
     path: /products
-    json: {name: "${case_name}", price: -1}
+    json: {name: "${case_name}", price: -1, category: electronics}
   expect_status: 400
   db_assert:
     sql: SELECT id FROM products WHERE name = '${case_name}'
