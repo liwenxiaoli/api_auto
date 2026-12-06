@@ -26,6 +26,8 @@
       stock: 10
       category: electronics
   expect_status: 400          # 预测：拒绝非法价格
+  expect:
+    $.error: {contains: price}
 
 - case: 创建商品price为零
   story: 边界与异常输入
@@ -39,6 +41,8 @@
       stock: 10
       category: electronics
   expect_status: 400          # 预测：0 不是合法价格（免费商品应该另有字段表达）
+  expect:
+    $.error: {contains: price}
 
 - case: 创建商品price为非数字
   story: 边界与异常输入
@@ -52,6 +56,8 @@
       stock: 10
       category: electronics
   expect_status: 400          # 预测：类型不对必须拒
+  expect:
+    $.error: {contains: price}
 
 # ── 边界值：上限的两端（mock 里 MAX_PRICE = 100000）──
 # 关键：上限那条要期望**成功**。只测"越界被拒"、不测"边界内通过"，
@@ -89,6 +95,8 @@
       stock: 10
       category: electronics
   expect_status: 400               # 边界外一个单位就该拒 —— 最容易被写成 <= 的那类 off-by-one
+  expect:
+    $.error: {contains: price}
 
 # 极端值：它测的不是"越界被拒"（那是上限+1 的活），而是"极大输入不能把服务打崩"。
 # 期望 400 而不是 500 —— 500 意味着服务内部炸了，那才是真缺陷。
@@ -104,6 +112,8 @@
       stock: 10
       category: electronics
   expect_status: 400
+  expect:
+    $.error: {contains: price}
 
 # ⚠️ YAML 类型坑（2026-11-26 实测踩到）：
 #   price: 1e12  → PyYAML 当成**字符串** "1e12"（YAML 1.1 要求指数形式带小数点或正负号）
@@ -127,6 +137,8 @@
       price: 100
       category: electronics
   expect_status: 400
+  expect:
+    $.error: {contains: name}
 
 - case: 创建商品name为数字
   story: 边界与异常输入
@@ -140,6 +152,8 @@
       stock: 3
       category: electronics
   expect_status: 400
+  expect:
+    $.error: {contains: name}
 
 - case: 创建商品price为布尔值
   marks: [mock]
@@ -151,6 +165,8 @@
       price: true
       category: electronics
   expect_status: 400
+  expect:
+    $.error: {contains: price}
 
 
 
@@ -183,6 +199,8 @@
       stock: -1
       category: electronics
   expect_status: 400
+  expect:
+    $.error: {contains: stock}
 
 - case: 创建商品stock为非数字
   story: 参数校验
@@ -196,6 +214,8 @@
       stock: "abc"
       category: electronics
   expect_status: 400
+  expect:
+    $.error: {contains: stock}
 
 # 这条最容易漏：校验写太严会把"不传"也拒掉，老客户端全崩。
 # 可选字段的正确姿势是"缺省给默认值，传了才校验"。
@@ -232,6 +252,8 @@
       stock: true          # 不加引号才是布尔；Python 里 True 是 int 子类，不排掉会被当成 1
       category: electronics
   expect_status: 400
+  expect:
+    $.error: {contains: stock}
 
 - case: 创建商品stock为小数
   story: 参数校验
@@ -245,6 +267,8 @@
       stock: 3.5           # 库存是件数，没有半件
       category: electronics
   expect_status: 400
+  expect:
+    $.error: {contains: stock}
 
 
 - case: 创建商品category为electronics
