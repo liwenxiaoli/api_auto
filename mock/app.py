@@ -268,4 +268,4 @@ if __name__ == "__main__":
     # ⚠️ 代价：Windows 的 select() 最多监视 512 个句柄，限制放宽后连接堆得更多时，
     # 报错会从"拒绝连接"变成 ValueError: too many file descriptors in select()，
     # 也就是"更晚、更响地崩"。本机单进程能验证的上限就在 400~500 并发这一档。
-    serve(app, host="127.0.0.1", port=port, threads=4, connection_limit=10000)
+    serve(app, host="0.0.0.0", port=port, threads=4, connection_limit=10000)
