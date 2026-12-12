@@ -1,0 +1,8 @@
+services:
+  mock:
+    build: .
+    container_name: api-mock
+    ports:
+      - "5000:5000"
+    volumes:
+      - "./mock:/app"
