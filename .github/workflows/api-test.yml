@@ -13,10 +13,14 @@ on:
     - cron: '0 2 * * *'     # 每天定时跑（UTC 时间 2:00 = 北京时间 10:00）
   workflow_dispatch:        # 允许在 GitHub 网页上手动点一下就跑
 
+concurrency:
+  group: regression-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   api-test:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 5
     steps:
       - name: 拉代码
         uses: actions/checkout@v4
