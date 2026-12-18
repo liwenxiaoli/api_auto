@@ -22,10 +22,10 @@ def _seed(existing_product):
 
 
 def test_查询商品列表(client):
-    resp = client.get("/products", params={"limit": 3, "offset": 0})
+    resp = client.get("/products", params={"limit": 2, "offset": 0})
     assert resp.status_code == 200
     data = resp.json()
-    assert len(data) == 3
+    assert len(data) == 2          # 只依赖 fixture 造的 2 条，不靠前面用例残留
     assert data[0]["name"]
 
 

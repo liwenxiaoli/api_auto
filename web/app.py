@@ -70,12 +70,13 @@ def run_pytest(target):
     )
     output = (result.stdout + result.stderr).strip()
     ok = result.returncode == 0
+    summary = output.splitlines()[-1].strip("= ").strip() if output else ""
     with _history_lock:
         HISTORY.insert(0, {
             "time": datetime.now().strftime("%H:%M:%S"),
             "scope": target,
             "ok": ok,
-            "summary": output.splitlines()[-1] if output else "",
+            "summary": summary,
         })
         del HISTORY[10:]        # 只留最近 10 条
     return {"ok": ok, "output": output}
