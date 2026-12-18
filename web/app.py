@@ -46,14 +46,13 @@ def yaml_to_testcase():
     mapping = {}
     names = {f.name for f in DATA_DIR.glob("*.yaml")}
     for py in sorted((BASE_DIR / "testcases").glob("test_*.py")):
+        rel = py.relative_to(BASE_DIR).as_posix()
         text = py.read_text(encoding="utf-8")
         for name in names:
             if name in text:
-                mapping[name] = py.relative_to(BASE_DIR).as_posix()
-    # 手写的（不经过 yaml 的那 3 个文件）
-    mapping["test_my_first.py"] = "testcases/test_my_first.py"
-    mapping["test_sign.py"] = "testcases/test_sign.py"
-    mapping["test_zz_reset.py"] = "testcases/test_zz_reset.py"
+                mapping[name] = rel
+        # 手写的（没被 yaml 引用的，如 test_sign.py / test_platform.py）：文件名自己当 key
+        mapping.setdefault(py.name, rel)
     return mapping
 
 
