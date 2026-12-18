@@ -56,15 +56,33 @@ def yaml_to_testcase():
     return mapping
 
 
+def list_marks():
+    """数据里出现过的全部 marks，给页面「按标记运行」按钮用。"""
+    marks = []
+    for f in sorted(DATA_DIR.glob("*.yaml")):
+        for c in load_yaml(f.name) or []:
+            for m in c.get("marks", []) or []:
+                if m not in marks:
+                    marks.append(m)
+    return marks
+
+
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
-    return templates.TemplateResponse(request, "index.html", {"groups": list_cases()})
+    return templates.TemplateResponse(
+        request, "index.html",
+        {"groups": list_cases(), "marks": list_marks()},
+    )
 
 
-def run_pytest(target):
-    """跑 pytest 子进程，返回 {ok, output}，并记一条运行记录。"""
+def run_pytest(target, label=None):
+    """跑 pytest 子进程，返回 {ok, output}，并记一条运行记录。
+
+    target 可以是 str（文件路径 / nodeid）或 list（pytest 参数，如 ["-m", "smoke"]）。
+    """
+    args = target if isinstance(target, list) else [target]
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", target, "--env=mock",
+        [sys.executable, "-m", "pytest", *args, "--env=mock",
          "-q", "--tb=no", "-rf"],
         cwd=str(BASE_DIR), capture_output=True, text=True, timeout=120,
     )
@@ -74,7 +92,7 @@ def run_pytest(target):
     with _history_lock:
         HISTORY.insert(0, {
             "time": datetime.now().strftime("%H:%M:%S"),
-            "scope": target,
+            "scope": label or " ".join(args),
             "ok": ok,
             "summary": summary,
         })
@@ -93,6 +111,46 @@ def run(file: str):
 @app.post("/run-all")
 def run_all():
     return run_pytest("testcases")
+
+
+def _nodeid_for_case(file, case_name):
+    """拿单条用例的 nodeid。
+
+    pytest 9 把中文参数 id 转义成 \\uXXXX（收集输出里也是转义串），
+    直接传中文 nodeid 匹配不到 —— 得构造转义后的 id 去收集结果里找。
+    """
+    tc = yaml_to_testcase().get(file)
+    if not tc:
+        return None
+    r = subprocess.run(
+        [sys.executable, "-m", "pytest", tc, "--env=mock", "--collect-only"],
+        cwd=str(BASE_DIR), capture_output=True, text=True, timeout=60,
+    )
+    escaped = "".join(ch if ord(ch) < 128 else f"\\u{ord(ch):04x}" for ch in case_name)
+    cls = None
+    for line in r.stdout.splitlines():
+        s = line.strip()
+        if s.startswith("<Class "):
+            cls = s[len("<Class "):-1]
+        elif s.startswith("<Module "):
+            cls = None
+        elif s.startswith("<Function ") and escaped in s:
+            func = s[len("<Function "):-1]
+            return "::".join([tc] + ([cls] if cls else []) + [func])
+    return None
+
+
+@app.post("/run-case")
+def run_case(file: str, case: str):
+    nodeid = _nodeid_for_case(file, case)
+    if not nodeid:
+        return {"ok": False, "output": f"没找到用例：{case}"}
+    return run_pytest(nodeid, label=f"{file}::{case}")
+
+
+@app.post("/run-mark")
+def run_mark(mark: str):
+    return run_pytest(["-m", mark], label=f"标记 {mark}")
 
 
 @app.get("/history")

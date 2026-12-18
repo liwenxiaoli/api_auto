@@ -16,6 +16,9 @@
   <p>共 {{ groups | sum(attribute='count') }} 条用例 — 跑之前确认 mock 服务在 5000 端口运行</p>
   <div style="margin: 12px 0;">
     <button onclick="runAll()">运行全部</button>
+    {% for m in marks %}
+    <button onclick="runMark('{{ m }}')">只跑 {{ m }}</button>
+    {% endfor %}
   </div>
   <table>
     <tr><th>用例文件</th><th>条数</th><th>操作</th></tr>
@@ -23,7 +26,20 @@
     <tr>
       <td>{{ g.file }}</td>
       <td>{{ g.count }}</td>
-      <td><button onclick="runFile('{{ g.file }}')">运行</button></td>
+      <td>
+        <button onclick="runFile('{{ g.file }}')">运行</button>
+        {% if g.cases %}
+        <details style="margin-top: 6px;">
+          <summary style="cursor: pointer; font-size: 13px;">展开 {{ g.cases|length }} 条用例</summary>
+          {% for c in g.cases %}
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0;">
+            <span style="font-size: 13px;">{{ c }}</span>
+            <button style="padding: 1px 8px; font-size: 12px;" onclick="runCase('{{ g.file }}', '{{ c }}')">跑</button>
+          </div>
+          {% endfor %}
+        </details>
+        {% endif %}
+      </td>
     </tr>
     {% endfor %}
   </table>
@@ -46,6 +62,22 @@
     async function runAll() {
       out.textContent = '运行中...';
       const r = await fetch('/run-all', { method: 'POST' });
+      const data = await r.json();
+      out.textContent = data.output;
+      loadHistory();
+    }
+
+    async function runCase(file, name) {
+      out.textContent = '运行中...';
+      const r = await fetch('/run-case?file=' + encodeURIComponent(file) + '&case=' + encodeURIComponent(name), { method: 'POST' });
+      const data = await r.json();
+      out.textContent = data.output;
+      loadHistory();
+    }
+
+    async function runMark(mark) {
+      out.textContent = '运行中...';
+      const r = await fetch('/run-mark?mark=' + encodeURIComponent(mark), { method: 'POST' });
       const data = await r.json();
       out.textContent = data.output;
       loadHistory();
