@@ -14,6 +14,9 @@
 <body>
   <h1>接口自动化平台</h1>
   <p>共 {{ groups | sum(attribute='count') }} 条用例 — 跑之前确认 mock 服务在 5000 端口运行</p>
+  <div style="margin: 12px 0;">
+    <button onclick="runAll()">运行全部</button>
+  </div>
   <table>
     <tr><th>用例文件</th><th>条数</th><th>操作</th></tr>
     {% for g in groups %}
@@ -25,14 +28,39 @@
     {% endfor %}
   </table>
   <pre id="out">点「运行」开始</pre>
+  <h2>最近运行</h2>
+  <table id="hist">
+    <tr><th>时间</th><th>范围</th><th>结果</th><th>摘要</th></tr>
+  </table>
   <script>
+    const out = document.getElementById('out');
+
     async function runFile(file) {
-      const out = document.getElementById('out');
       out.textContent = '运行中...';
       const r = await fetch('/run?file=' + encodeURIComponent(file), { method: 'POST' });
       const data = await r.json();
       out.textContent = data.output;
+      loadHistory();
     }
+
+    async function runAll() {
+      out.textContent = '运行中...';
+      const r = await fetch('/run-all', { method: 'POST' });
+      const data = await r.json();
+      out.textContent = data.output;
+      loadHistory();
+    }
+
+    async function loadHistory() {
+      const rows = await (await fetch('/history')).json();
+      document.getElementById('hist').innerHTML =
+        '<tr><th>时间</th><th>范围</th><th>结果</th><th>摘要</th></tr>' +
+        rows.map(r =>
+          `<tr><td>${r.time}</td><td>${r.scope}</td><td>${r.ok ? '通过' : '失败'}</td><td>${r.summary}</td></tr>`
+        ).join('');
+    }
+
+    loadHistory();
   </script>
 </body>
 </html>

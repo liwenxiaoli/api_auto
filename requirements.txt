@@ -12,3 +12,4 @@ jsonschema==4.26.0      # 响应结构校验：schemas/*.json 里写契约，ass
 locust==2.47.0          # 压测：perf/locustfile.py
 fastapi==0.168.3        # 测试平台 web 框架：web/app.py 提供用例列表和触发运行
 uvicorn==0.58.0         # 跑 FastAPI 的 ASGI 服务器
+httpx2==2.18.1          # FastAPI TestClient 的依赖（testcase/test_platform.py 用）
