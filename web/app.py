@@ -1,4 +1,5 @@
 """极简测试平台：列出用例 → 点运行 → 看结果。"""
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -18,6 +19,49 @@ HISTORY = []                    # 最近运行记录（内存里，重启清空�
 _history_lock = Lock()
 
 
+def _placeholders(obj):
+    """递归收集 case 里出现的 ${变量名}（跳过 ${random_str(8)} 这种函数调用）。"""
+    if isinstance(obj, str):
+        names = set()
+        for m in re.finditer(r"\$\{([^}]+)\}", obj):
+            key = m.group(1).strip()
+            if "(" not in key:
+                names.add(key)
+        return names
+    if isinstance(obj, dict):
+        out = set()
+        for v in obj.values():
+            out |= _placeholders(v)
+        return out
+    if isinstance(obj, list):
+        out = set()
+        for v in obj:
+            out |= _placeholders(v)
+        return out
+    return set()
+
+
+# conftest 固定注入的变量（init_context / existing_product），不算「依赖前序」
+_CONFTEST_VARS = {"token", "email", "password",
+                  "product_id", "product_name", "product_price", "product_id_2"}
+
+
+def _annotate_cases(cases):
+    """给用例列表加依赖标记：用了本文件前面用例 extract 写进变量池的变量 → depends=True。
+
+    排除两类：conftest 固定注入的变量、本用例自己 extract 的变量（cleanup 里用）。
+    """
+    produced = set()
+    result = []
+    for c in cases:
+        ext = c.get("extract") or {}
+        own = set(ext.keys()) if isinstance(ext, dict) else set()
+        used = _placeholders(c) - own - _CONFTEST_VARS
+        result.append({"name": c.get("case", ""), "depends": bool(used & produced)})
+        produced |= own
+    return result
+
+
 def list_cases():
     groups = []
     # ① yaml 驱动的用例
@@ -26,7 +70,7 @@ def list_cases():
         groups.append({
             "file": f.name,
             "count": len(cases),
-            "cases": [c.get("case", "") for c in cases],
+            "cases": _annotate_cases(cases),
         })
     # ② 手写的（没被任何 yaml 引用的 testcases 文件）
     mapped = {v for k, v in yaml_to_testcase().items() if k.endswith(".yaml")}
@@ -83,7 +127,7 @@ def run_pytest(target, label=None):
     args = target if isinstance(target, list) else [target]
     result = subprocess.run(
         [sys.executable, "-m", "pytest", *args, "--env=mock",
-         "-q", "--tb=no", "-rf"],
+         "-q", "--tb=line", "-rf"],
         cwd=str(BASE_DIR), capture_output=True, text=True, timeout=120,
     )
     output = (result.stdout + result.stderr).strip()

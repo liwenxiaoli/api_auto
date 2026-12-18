@@ -33,8 +33,8 @@
           <summary style="cursor: pointer; font-size: 13px;">展开 {{ g.cases|length }} 条用例</summary>
           {% for c in g.cases %}
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0;">
-            <span style="font-size: 13px;">{{ c }}</span>
-            <button style="padding: 1px 8px; font-size: 12px;" onclick="runCase('{{ g.file }}', '{{ c }}')">跑</button>
+            <span style="font-size: 13px;">{{ c.name }}{% if c.depends %} <span style="font-size: 11px; color: #888;" title="依赖前序用例写进变量池的变量，需整文件运行">依赖前序</span>{% endif %}</span>
+            <button style="padding: 1px 8px; font-size: 12px;" onclick="runCase('{{ g.file }}', '{{ c.name }}')">跑</button>
           </div>
           {% endfor %}
         </details>
