@@ -20,8 +20,16 @@ def test_运行未知文件返回失败():
     assert "没找到" in body["output"]
 
 
-def test_按文件运行能输出passed():
-    r = client.post("/run?file=test_sign.py")   # 纯函数单测，不依赖 mock 数据
+def test_按文件运行能输出passed(monkeypatch):
+    class Result:
+        returncode = 0
+        stdout = "7 passed in 0.01s"
+        stderr = ""
+
+    # 不真起子进程：全量跑时嵌套 pytest 的 teardown 会 POST /reset，清掉外层的数据
+    monkeypatch.setattr("web.app.subprocess.run", lambda *a, **k: Result())
+
+    r = client.post("/run?file=test_sign.py")
     body = r.json()
     assert body["ok"] is True
     assert "7 passed" in body["output"]
