@@ -16,7 +16,10 @@ app = FastAPI(title="接口自动化平台")
 templates = Jinja2Templates(directory=str(BASE_DIR / "web" / "templates"))
 
 HISTORY = []                    # 最近运行记录（内存里，重启清空）
-_history_lock = Lock()
+_history_lock = Lock()          # 保护 HISTORY 的写入
+_run_lock = Lock()              # 同时只允许一个 pytest 进程跑（防共享 shop.db 冲突）
+_collect_cache = {}             # 测试文件 → 收集树输出（缓存，避免单条运行重复 collect）
+_collect_lock = Lock()          # 保护收集缓存
 
 
 def _placeholders(obj):
@@ -125,18 +128,27 @@ def run_pytest(target, label=None):
     target 可以是 str（文件路径 / nodeid）或 list（pytest 参数，如 ["-m", "smoke"]）。
     """
     args = target if isinstance(target, list) else [target]
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", *args, "--env=mock",
-         "-q", "--tb=line", "-rf"],
-        cwd=str(BASE_DIR), capture_output=True, text=True, timeout=120,
-    )
-    output = (result.stdout + result.stderr).strip()
-    ok = result.returncode == 0
-    summary = output.splitlines()[-1].strip("= ").strip() if output else ""
+    label = label or " ".join(args)
+    try:
+        # 运行锁：同一时刻只允许一个 pytest 进程碰 shop.db
+        with _run_lock:
+            result = subprocess.run(
+                [sys.executable, "-m", "pytest", *args, "--env=mock",
+                 "-q", "--tb=line", "-rf"],
+                cwd=str(BASE_DIR), capture_output=True, text=True, timeout=120,
+            )
+        output = (result.stdout + result.stderr).strip()
+        ok = result.returncode == 0
+        summary = output.splitlines()[-1].strip("= ").strip() if output else ""
+    except subprocess.TimeoutExpired as e:
+        # 超时也要返回结果，不能让 FastAPI 抛 500
+        output = f"运行超时（超过 120 秒）\n{e}"
+        ok = False
+        summary = "运行超时"
     with _history_lock:
         HISTORY.insert(0, {
             "time": datetime.now().strftime("%H:%M:%S"),
-            "scope": label or " ".join(args),
+            "scope": label,
             "ok": ok,
             "summary": summary,
         })
@@ -157,6 +169,27 @@ def run_all():
     return run_pytest("testcases")
 
 
+def _collect_tree(tc):
+    """拿 pytest 的收集树，结果缓存；yaml 改了自动失效。
+
+    缓存键 = (测试文件, 对应 yaml 的 mtime)。不用文件名单独做键，是因为
+    用例名写在 yaml 里——yaml 改了，收集树就变了，必须重新收集。
+    """
+    yaml_name = next((k for k, v in yaml_to_testcase().items()
+                      if k.endswith(".yaml") and v == tc), None)
+    yaml_path = DATA_DIR / yaml_name if yaml_name else None
+    mtime = yaml_path.stat().st_mtime if yaml_path and yaml_path.exists() else 0
+    key = (tc, mtime)
+    with _collect_lock:
+        if key not in _collect_cache:
+            r = subprocess.run(
+                [sys.executable, "-m", "pytest", tc, "--env=mock", "--collect-only"],
+                cwd=str(BASE_DIR), capture_output=True, text=True, timeout=60,
+            )
+            _collect_cache[key] = r.stdout
+        return _collect_cache[key]
+
+
 def _nodeid_for_case(file, case_name):
     """拿单条用例的 nodeid。
 
@@ -166,13 +199,9 @@ def _nodeid_for_case(file, case_name):
     tc = yaml_to_testcase().get(file)
     if not tc:
         return None
-    r = subprocess.run(
-        [sys.executable, "-m", "pytest", tc, "--env=mock", "--collect-only"],
-        cwd=str(BASE_DIR), capture_output=True, text=True, timeout=60,
-    )
     escaped = "".join(ch if ord(ch) < 128 else f"\\u{ord(ch):04x}" for ch in case_name)
     cls = None
-    for line in r.stdout.splitlines():
+    for line in _collect_tree(tc).splitlines():
         s = line.strip()
         if s.startswith("<Class "):
             cls = s[len("<Class "):-1]
