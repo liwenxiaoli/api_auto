@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <title>接口自动化平台</title>
+  <style>
+    body { font-family: sans-serif; margin: 32px; }
+    table { border-collapse: collapse; width: 640px; }
+    th, td { border: 1px solid #ccc; padding: 8px 12px; text-align: left; }
+    button { padding: 4px 14px; cursor: pointer; }
+    pre { margin-top: 20px; padding: 12px; background: #f5f5f5; min-height: 40px; }
+  </style>
+</head>
+<body>
+  <h1>接口自动化平台</h1>
+  <p>共 {{ groups | sum(attribute='count') }} 条用例 — 跑之前确认 mock 服务在 5000 端口运行</p>
+  <table>
+    <tr><th>用例文件</th><th>条数</th><th>操作</th></tr>
+    {% for g in groups %}
+    <tr>
+      <td>{{ g.file }}</td>
+      <td>{{ g.count }}</td>
+      <td><button onclick="runFile('{{ g.file }}')">运行</button></td>
+    </tr>
+    {% endfor %}
+  </table>
+  <pre id="out">点「运行」开始</pre>
+  <script>
+    async function runFile(file) {
+      const out = document.getElementById('out');
+      out.textContent = '运行中...';
+      const r = await fetch('/run?file=' + encodeURIComponent(file), { method: 'POST' });
+      const data = await r.json();
+      out.textContent = data.output;
+    }
+  </script>
+</body>
+</html>
