@@ -6,7 +6,7 @@
     3. 收尾清理（autouse + yield）
 """
 import pytest
-
+from common.factory import create_product
 from common.client import HttpClient
 from common.context import Context
 from common.logger import logger
@@ -155,34 +155,14 @@ def existing_product(client, ctx, token):
         也不依赖 init_context 的执行先后（json 里的 ${random_str(6)} 仍然由
         client.request 自动渲染，见 common/client.py:30）。
     """
-    seeds = []
-    for price in (99, 150):
-        resp = client.post(
-            "/products",
-            headers={"Authorization": f"Bearer {token}"},
-            json={
-                "name": "auto-fixture-${random_str(6)}",
-                "price": price,
-                "stock": 10,
-                "category": "electronics",
+    first = create_product(client, ctx, token, price=99)
+    second = create_product(client, ctx, token, price=150)
 
-            },
-        )
-        assert resp.status_code == 201, f"前置数据没造出来：{resp.status_code} {resp.text}"
-        seeds.append(resp.json())
-
-    first, second = seeds
     ctx.set("product_id", first["id"])
     ctx.set("product_name", first["name"])
     ctx.set("product_price", first["price"])
     ctx.set("product_id_2", second["id"])
 
-    for item in seeds:
-        ctx.add_cleanup({
-            "method": "DELETE",
-            "path": f"/products/{item['id']}",
-            "headers": {"Authorization": f"Bearer {token}"},
-        })
     logger.info("前置数据已就绪：product_id = %s, product_id_2 = %s", first["id"], second["id"])
     return first["id"]
 
