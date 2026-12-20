@@ -405,3 +405,19 @@
       stock: 10
       category: "books"
   expect_status: 400
+
+# AI 生成草稿入库（2026-12-20）：模型起草 → 校验器合格 → 人工确认语义 → 追加
+- case: 创建商品price为数字字符串
+  story: 边界与异常输入
+  marks: [mock]
+  request:
+    method: POST
+    path: /products
+    json:
+      name: "auto-str-${random_str(8)}"
+      price: '100'
+      stock: 10
+      category: electronics
+  expect_status: 400
+  expect:
+    $.error: {contains: price}
