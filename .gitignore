@@ -35,3 +35,6 @@ docs/*简历*
 .coverage
 .coverage.*
 htmlcov/
+
+# 失败归因练习的 pytest 失败输出样本（可本地重新生成，80~100KB，不进仓库）
+练习/fail_*.txt
