@@ -44,6 +44,21 @@
     {% endfor %}
   </table>
   <pre id="out">点「运行」开始</pre>
+
+  <h2>AI 生成用例</h2>
+  <div style="width: 640px;">
+    <div style="font-size: 13px; color: #555;">接口规则（来自 mock/app.py 的校验逻辑）</div>
+    <textarea id="ai-rules" rows="3" style="width: 100%; box-sizing: border-box;"></textarea>
+    <div style="font-size: 13px; color: #555;">场景（要生成什么用例）</div>
+    <textarea id="ai-scene" rows="2" style="width: 100%; box-sizing: border-box;"></textarea>
+    <div style="margin-top: 8px;">
+      <button id="ai-btn" onclick="genCase()">生成用例</button>
+      <button onclick="copyYaml()">复制 YAML</button>
+    </div>
+    <div id="ai-status" style="margin-top: 8px;"></div>
+    <pre id="ai-out" style="display: none;"></pre>
+  </div>
+
   <h2>最近运行</h2>
   <table id="hist">
     <tr><th>时间</th><th>范围</th><th>结果</th><th>摘要</th></tr>
@@ -81,6 +96,45 @@
       const data = await r.json();
       out.textContent = data.output;
       loadHistory();
+    }
+
+    async function genCase() {
+      const rules = document.getElementById('ai-rules').value;
+      const scene = document.getElementById('ai-scene').value;
+      const statusDiv = document.getElementById('ai-status');
+      const outPre = document.getElementById('ai-out');
+      const btn = document.getElementById('ai-btn');
+
+      btn.disabled = true;
+      statusDiv.textContent = '生成中...（要等几秒）';
+      outPre.style.display = 'none';
+      try {
+        const r = await fetch('/ai/gen-case', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rules, scene })
+        });
+        const data = await r.json();
+        const fixes = (data.fixes && data.fixes.length) ? '（已规范化: ' + data.fixes.join('; ') + '）' : '';
+        if (data.ok) {
+          statusDiv.textContent = '校验合格' + fixes;
+          outPre.textContent = data.yaml || '';        // textContent：模型输出不可信，不当 HTML 解析
+          outPre.style.display = 'block';
+        } else {
+          statusDiv.textContent = '不合格：' + ((data.problems || []).length ? data.problems.join('；') : ('HTTP ' + r.status));
+        }
+      } catch (e) {
+        statusDiv.textContent = '请求失败：' + e;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function copyYaml() {
+      const text = document.getElementById('ai-out').textContent;
+      if (!text) return;
+      await navigator.clipboard.writeText(text);
+      document.getElementById('ai-status').textContent += ' ｜ 已复制 YAML';
     }
 
     async function loadHistory() {

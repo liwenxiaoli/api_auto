@@ -421,3 +421,22 @@
   expect_status: 400
   expect:
     $.error: {contains: price}
+
+
+- case: 商品名称字段类型为布尔值时被拒绝
+  story: 字段类型校验
+  marks:
+  - mock
+  - regression
+  request:
+    method: POST
+    path: /products
+    json:
+      name: true
+      price: 100
+      stock: 10
+      category: electronics
+  expect_status: 400
+  expect:
+    $.error:
+      contains: name

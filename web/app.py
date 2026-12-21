@@ -8,7 +8,9 @@ from threading import Lock
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 
+from common.ai_case import generate_case
 from common.yaml_util import load_yaml
 from config.settings import BASE_DIR, DATA_DIR
 
@@ -229,3 +231,19 @@ def run_mark(mark: str):
 @app.get("/history")
 def get_history():
     return HISTORY
+
+
+# ── AI 用例生成（AI 第 1 段 · 第 3 课）──────────────────────────────────
+class GenCaseReq(BaseModel):
+    rules: str = ""
+    scene: str = ""
+
+
+@app.post("/ai/gen-case")
+def ai_gen_case(req: GenCaseReq):
+    """调大模型生成一条 JSON 用例草稿 → 本地两道关校验 → 返回 {ok, raw, case, fixes, problems}。
+
+    用 def 不用 async def：调模型要几秒，FastAPI 会把同步函数丢进线程池，不阻塞其它请求。
+    成功失败都返回 200，失败原因在 problems 里（不抛 500 给页面）。
+    """
+    return generate_case(req.rules, req.scene)
