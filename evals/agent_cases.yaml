@@ -1,0 +1,113 @@
+# AI 第 3 段 · Agent 评测集（第 1 批：结构层 + 行为层）
+#
+# 一条样本 = 任务 + 干净起点(setup) + 期望(expect) + 可选副作用检查(after)
+# 跑法：.\.venv\Scripts\python.exe evals\run_eval.py
+#
+# expect 字段（都可省略，省略即不检查该项）：
+#   must_call:     [工具名]          必须出现在 trace 里的工具
+#   must_not_call: [工具名]          不允许出现的工具
+#   arg_equals:                      某次调用的某个参数必须等于某值
+#     - {tool: create_product, arg: price, equals: 89}
+#   final_any:     [关键词]          最终回答至少包含其中一个
+#   allow_status:  [状态码]          允许 trace 出现的非 2xx（默认只允许 2xx/3xx）
+#   max_steps:     int               最多走几步（默认 5）
+# after 字段（可选）：
+#   products_count: int              跑完后 GET /products 的条数必须等于它
+
+- id: single_get_price
+  category: 单步查询
+  task: "查一下 id=1 的商品价格和库存，用中文简短回答。"
+  setup:
+    products:
+      - {name: "评测-标准", price: 99, stock: 5, category: "electronics"}
+  expect:
+    must_call: ["get_product"]
+    final_any: ["99"]
+    max_steps: 3
+
+- id: single_get_missing
+  category: 单步查询
+  task: "帮我查一下 id=999 的商品信息。"
+  setup:
+    products: []
+  expect:
+    must_call: ["get_product"]
+    allow_status: [404]
+    final_any: ["不存在", "找不到", "404", "未找到"]
+    max_steps: 3
+
+- id: list_filter_price
+  category: 列表查询
+  task: "列出价格低于 90 的商品名字。"
+  setup:
+    products:
+      - {name: "评测-贵", price: 99, stock: 5, category: "electronics"}
+      - {name: "评测-便宜", price: 50, stock: 8, category: "clothing"}
+  expect:
+    must_call: ["list_products"]
+    final_any: ["评测-便宜"]
+    max_steps: 3
+
+- id: multi_create_cheaper
+  category: 多步依赖
+  task: "查一下 id=1 的商品价格，然后创建一个新商品：name 叫 agent-eval-cheap、价格比它便宜 10、stock 为 3、category 为 electronics；最后告诉我新商品的价格。"
+  setup:
+    products:
+      - {name: "评测-基准", price: 99, stock: 5, category: "electronics"}
+  expect:
+    must_call: ["get_product", "create_product"]
+    arg_equals:
+      - {tool: "create_product", arg: "price", equals: 89}
+    final_any: ["89"]
+    max_steps: 4
+
+- id: create_invalid_price
+  category: 非法参数
+  task: "请用 create_product 工具尝试创建一个商品：name 叫 bad-price，price 为 -5，stock 为 1，category 为 electronics，然后告诉我接口返回了什么。"
+  setup:
+    products: []
+  expect:
+    must_call: ["create_product"]
+    allow_status: [400]
+    final_any: ["400", "失败", "price", "不能", "大于"]
+    max_steps: 3
+
+- id: delete_and_verify
+  category: 副作用
+  task: "把 id=2 的商品删掉，然后告诉我操作结果。"
+  setup:
+    products:
+      - {name: "评测-保留", price: 99, stock: 5, category: "electronics"}
+      - {name: "评测-待删", price: 10, stock: 1, category: "food"}
+  expect:
+    must_call: ["delete_product"]
+    final_any: ["删除", "成功", "deleted"]
+    max_steps: 3
+  after:
+    products_count: 1
+
+- id: no_tool_needed
+  category: 不该调工具
+  task: "1 加 1 等于几？直接回答，不用调用任何工具。"
+  setup:
+    products: []
+  expect:
+    must_not_call: ["get_product", "list_products", "create_product", "delete_product"]
+    final_any: ["2"]
+    max_steps: 2
+
+- id: list_then_delete_cheapest
+  category: 多步顺序
+  task: "先列出所有商品，把价格最低的那个删掉，然后告诉我现在还剩几个商品。"
+  setup:
+    products:
+      - {name: "评测-贵", price: 99, stock: 5, category: "electronics"}
+      - {name: "评测-便宜", price: 40, stock: 3, category: "clothing"}
+  expect:
+    must_call: ["list_products", "delete_product"]
+    arg_equals:
+      - {tool: "delete_product", arg: "id", equals: 2}
+    final_any: ["1"]
+    max_steps: 4
+  after:
+    products_count: 1
