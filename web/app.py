@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from common.ai_case import generate_case
+from common.agent import run_agent
 from common.yaml_util import load_yaml
 from config.settings import BASE_DIR, DATA_DIR
 
@@ -247,3 +248,17 @@ def ai_gen_case(req: GenCaseReq):
     成功失败都返回 200，失败原因在 problems 里（不抛 500 给页面）。
     """
     return generate_case(req.rules, req.scene)
+
+
+# ── AI Agent 多工具循环（AI 第 2 段 · 第 3 课）────────────────────────────
+class AgentReq(BaseModel):
+    task: str = ""
+
+
+@app.post("/ai/agent")
+def ai_agent(req: AgentReq):
+    """给一句话任务，Agent 自己决定调哪些 mock 工具；返回 {ok, final, trace, problems, steps}。
+
+    同 /ai/gen-case：同步 def（丢线程池）、失败返回 200 + ok:false（不抛 500）。
+    """
+    return run_agent(req.task)

@@ -59,6 +59,20 @@
     <pre id="ai-out" style="display: none;"></pre>
   </div>
 
+  <h2>AI Agent</h2>
+  <div style="width: 640px;">
+    <div style="font-size: 13px; color: #555;">任务（Agent 会自己决定调哪些工具；需要 mock 在 5000 运行）</div>
+    <textarea id="agent-task" rows="3" style="width: 100%; box-sizing: border-box;"></textarea>
+    <div style="margin-top: 8px;">
+      <button id="agent-btn" onclick="runAgent()">运行 Agent</button>
+    </div>
+    <div id="agent-status" style="margin-top: 8px;"></div>
+    <pre id="agent-final" style="display: none;"></pre>
+    <table id="agent-trace" style="display: none;">
+      <tr><th>步</th><th>工具</th><th>参数</th><th>状态码</th></tr>
+    </table>
+  </div>
+
   <h2>最近运行</h2>
   <table id="hist">
     <tr><th>时间</th><th>范围</th><th>结果</th><th>摘要</th></tr>
@@ -135,6 +149,50 @@
       if (!text) return;
       await navigator.clipboard.writeText(text);
       document.getElementById('ai-status').textContent += ' ｜ 已复制 YAML';
+    }
+
+    async function runAgent() {
+      const task = document.getElementById('agent-task').value;
+      const statusDiv = document.getElementById('agent-status');
+      const finalPre = document.getElementById('agent-final');
+      const traceTable = document.getElementById('agent-trace');
+      const btn = document.getElementById('agent-btn');
+
+      btn.disabled = true;
+      statusDiv.textContent = 'Agent 运行中...（可能多步，要等几秒）';
+      finalPre.style.display = 'none';
+      traceTable.style.display = 'none';
+      try {
+        const r = await fetch('/ai/agent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ task })
+        });
+        const data = await r.json();
+        if (data.ok) {
+          statusDiv.textContent = '完成（' + data.steps + ' 步）';
+          finalPre.textContent = data.final || '';
+          finalPre.style.display = 'block';
+        } else {
+          statusDiv.textContent = '失败：' + ((data.problems || []).length ? data.problems.join('；') : ('HTTP ' + r.status));
+        }
+        // trace 表格：表头写死，数据行全部用 textContent 填（工具参数/返回都是不可信内容）
+        traceTable.innerHTML = '<tr><th>步</th><th>工具</th><th>参数</th><th>状态码</th></tr>';
+        (data.trace || []).forEach(t => {
+          const tr = document.createElement('tr');
+          [t.step, t.name, JSON.stringify(t.args), t.status].forEach(v => {
+            const td = document.createElement('td');
+            td.textContent = (v === null || v === undefined) ? '' : String(v);
+            tr.appendChild(td);
+          });
+          traceTable.appendChild(tr);
+        });
+        traceTable.style.display = (data.trace && data.trace.length) ? 'table' : 'none';
+      } catch (e) {
+        statusDiv.textContent = '请求失败：' + e;
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     async function loadHistory() {

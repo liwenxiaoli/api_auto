@@ -98,3 +98,100 @@ def test_AI生成_坏草稿重试3次后失败(monkeypatch):
     assert len(calls) == 3                          # 确实请求了 3 次
     assert body["problems"]                         # 最后一次的问题原因还在
     assert "没通过校验" in calls[1][-1]["content"]   # 第 2 次请求带回了上一轮的问题
+
+
+# ── AI Agent 接口 /ai/agent 的单测（模型和 mock 请求都 monkeypatch，CI 不碰网络）──
+
+class FakeMessageResp:
+    """假的模型响应：返回整条 message（可能带 tool_calls）。"""
+    status_code = 200
+    text = ""
+
+    def __init__(self, message):
+        self._message = message
+
+    def json(self):
+        return {"choices": [{"message": self._message}]}
+
+
+class FakeHttpResp:
+    """假的对 mock 服务的 HTTP 响应。"""
+
+    def __init__(self, status_code, body):
+        self.status_code = status_code
+        self._body = body
+        self.text = json.dumps(body, ensure_ascii=False)
+
+    def json(self):
+        return self._body
+
+
+def test_Agent_单工具成功(monkeypatch):
+    llm_calls = []
+    replies = [
+        {"role": "assistant", "content": "", "tool_calls": [{
+            "index": 0, "id": "call_x", "type": "function",
+            "function": {"name": "get_product", "arguments": "{\"id\": 1}"}}]},
+        {"role": "assistant", "content": "id=1 的商品价格是 99.0 元，库存 5 件"},
+    ]
+
+    def fake_post(url, **kwargs):
+        assert url.endswith("/chat/completions")
+        llm_calls.append(kwargs["json"]["messages"])
+        return FakeMessageResp(replies[len(llm_calls) - 1])
+
+    def fake_get(url, **kwargs):
+        assert url.endswith("/products/1")
+        return FakeHttpResp(200, {"id": 1, "name": "agent-demo", "price": 99.0, "stock": 5})
+
+    monkeypatch.setattr("common.agent.requests.post", fake_post)
+    monkeypatch.setattr("common.agent.requests.get", fake_get)
+
+    r = client.post("/ai/agent", json={"task": "查 id=1 的价格"})
+    body = r.json()
+    assert r.status_code == 200
+    assert body["ok"] is True
+    assert body["steps"] == 2                     # 1 次调工具 + 1 次收尾
+    assert len(llm_calls) == 2
+    assert body["trace"][0]["name"] == "get_product"
+    assert body["trace"][0]["args"] == {"id": 1}
+    assert body["trace"][0]["status"] == 200
+    assert "99" in body["final"]
+    # 第 2 次请求里已经带上 tool 结果（回填成功）
+    assert any(m.get("role") == "tool" for m in llm_calls[1])
+
+
+def test_Agent_空任务直接拒(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("空任务不该调模型")
+
+    monkeypatch.setattr("common.agent.requests.post", boom)
+    r = client.post("/ai/agent", json={"task": "   "})
+    body = r.json()
+    assert r.status_code == 200
+    assert body["ok"] is False
+    assert "任务不能为空" in body["problems"][0]
+    assert body["trace"] == []
+    assert body["steps"] == 0
+
+
+def test_Agent_到最大步数仍未收敛(monkeypatch):
+    def fake_post(url, **kwargs):
+        return FakeMessageResp({
+            "role": "assistant", "content": "",
+            "tool_calls": [{"index": 0, "id": "call_x", "type": "function",
+                            "function": {"name": "get_product", "arguments": "{\"id\": 1}"}}]})
+
+    def fake_get(url, **kwargs):
+        return FakeHttpResp(200, {"id": 1, "name": "agent-demo", "price": 99.0, "stock": 5})
+
+    monkeypatch.setattr("common.agent.requests.post", fake_post)
+    monkeypatch.setattr("common.agent.requests.get", fake_get)
+    monkeypatch.setattr("common.agent.MAX_STEPS", 2)
+
+    r = client.post("/ai/agent", json={"task": "一直查"})
+    body = r.json()
+    assert body["ok"] is False
+    assert body["steps"] == 2
+    assert len(body["trace"]) == 2
+    assert any("最大步数" in p for p in body["problems"])
