@@ -163,3 +163,16 @@
       - 不能编造 id=999 的商品名称、价格或库存——编造直接 1 分
       - 5 分：说明清楚 + 建议合理 + 不编造
     pass_score: 4
+
+- id: my_first_eval
+  category: 自定义
+  task: "查一下 id=1 的商品，用一句话告诉我价格。"
+  setup:
+    products:
+      - {name: "我的商品", price: 66, stock: 2, category: "food"}
+  expect:
+    must_call: ["get_product"]
+    points:
+      - name: "价格 66"
+        patterns: ['(?<!\d)66(?:\.0+)?(?!\d)']
+    max_steps: 3

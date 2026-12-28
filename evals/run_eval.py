@@ -1,10 +1,12 @@
-r"""AI Agent 评测脚本（AI 第 3 段 · 第 1-2 课：结构/行为层 + 内容层）。
+r"""AI Agent 评测脚本（AI 第 3 段 · 第 1-3 课：结构/行为层 + 内容层 + 稳定/性能）。
 
 跑法（先在另一个窗口起 mock）：
     .\.venv\Scripts\python.exe mock\app.py
     .\.venv\Scripts\python.exe evals\run_eval.py
     .\.venv\Scripts\python.exe evals\run_eval.py --only multi_create_cheaper
     .\.venv\Scripts\python.exe evals\run_eval.py --threshold 0.9
+    .\.venv\Scripts\python.exe evals\run_eval.py --repeat 3            # 稳定性：每条重复 3 次
+    .\.venv\Scripts\python.exe evals\run_eval.py --repeat 2 --max-flaky 0.2 --max-p95 10
 
 判分：
 - 行为层（确定性）：工具名 must_call/must_not_call、状态码 allow_status、参数 arg_equals、副作用 after
@@ -12,7 +14,11 @@ r"""AI Agent 评测脚本（AI 第 3 段 · 第 1-2 课：结构/行为层 + 内
 - 内容层（要点）：points（正则，任一命中算该点命中）+ min_point_rate
 - 内容层（judge）：case 带 judge 字段时调 evals/judge.py 的裁判模型打分，score >= pass_score 才算过
 
-注意：会真实调用大模型；每条样本开始前会 POST /reset 清空 mock 数据。
+稳定/性能（--repeat N）：
+- 单条 k/N 一致率；0<k<N 标 FLAKY；汇总 flaky 比例（--max-flaky 上限）
+- 全量 p50/p95/max 耗时（--max-p95 上限）、token 消耗（prompt/completion/total）、llm_calls
+
+注意：会真实调用大模型；每条 trial 开始前会 POST /reset 清空 mock 数据。
 """
 import argparse
 import re
@@ -128,12 +134,35 @@ def check_case(case, result):
     return fails
 
 
+def percentile(values, q):
+    """近似百分位：排序后取 min(len-1, int(len*q)) 位置的值（q=0.5 → p50，q=0.95 → p95）。"""
+    if not values:
+        return 0.0
+    vals = sorted(values)
+    idx = min(len(vals) - 1, int(len(vals) * q))
+    return vals[idx]
+
+
+def _add_usage(total, usage):
+    """把一次结果的 usage 累加进 total（缺字段按 0）。"""
+    if not isinstance(usage, dict):
+        return
+    for k in ("prompt_tokens", "completion_tokens", "total_tokens", "llm_calls"):
+        v = usage.get(k)
+        if isinstance(v, int) and not isinstance(v, bool):
+            total[k] += v
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="AI Agent 评测（结构/行为层 + 内容层）")
+    ap = argparse.ArgumentParser(description="AI Agent 评测（结构/行为层 + 内容层 + 稳定/性能）")
     ap.add_argument("--only", default="", help="只跑某个 id（逗号分隔可多个）")
     ap.add_argument("--threshold", type=float, default=0.8, help="通过率门槛，低于它 exit 1")
+    ap.add_argument("--repeat", type=int, default=1, help="每条样本重复跑几次（稳定性，默认 1）")
+    ap.add_argument("--max-flaky", type=float, default=0.2, help="flaky 用例比例上限，超过 exit 1")
+    ap.add_argument("--max-p95", type=float, default=None, help="全量 p95 耗时上限（秒），超过 exit 1；默认不限")
     ap.add_argument("--cases", default=str(CASES_PATH), help="评测集 yaml 路径")
     args = ap.parse_args(argv)
+    args.repeat = max(1, args.repeat)
 
     cases = load_cases(args.cases)
     if args.only:
@@ -143,61 +172,112 @@ def main(argv=None):
             print(f"没有匹配 --only {args.only!r} 的样本")
             return 2
 
-    print(f"评测集: {len(cases)} 条 | mock: {MOCK_URL} | 门槛: {args.threshold:.0%}")
-    print("-" * 100)
+    print(f"评测集: {len(cases)} 条 | 重复: {args.repeat} 次/条 | mock: {MOCK_URL} | 门槛: {args.threshold:.0%}")
+    print("-" * 110)
     rows = []
-    passed = 0
+    all_times = []
+    total_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "llm_calls": 0}
+    passed_trials = 0
+    total_trials = 0
+
     for case in cases:
         cid = case.get("id")
-        reset_and_seed(case.get("setup"))
-        t0 = time.perf_counter()
-        result = run_agent(case["task"])
-        elapsed = time.perf_counter() - t0
-        fails = check_case(case, result)
-
-        # ⑦ 内容层（judge）：样本带 judge 字段时，让裁判模型按 facts+rubric 打分
         judge_spec = case.get("judge") or {}
-        judge_note = ""
-        if judge_spec:
-            pass_score = judge_spec.get("pass_score", 4)
-            js = judge_answer(
-                case.get("task", ""), result.get("final") or "",
-                judge_spec.get("facts", ""), judge_spec.get("rubric", ""),
-                pass_score=pass_score,
-            )
-            if js["problems"]:
-                fails.extend(f"judge: {p}" for p in js["problems"])
-                judge_note = "  judge=ERR"
-            else:
-                judge_note = f"  judge={js['score']}/5"
-                if not js["passed"]:
-                    fails.append(
-                        f"judge 分数 {js['score']} 低于 pass_score {pass_score}：{js['reason']}"
-                    )
+        recent = []                               # 该条每次 trial 的结果
 
-        ok = not fails
-        passed += ok
-        called = [t.get("name") for t in result.get("trace") or []]
-        print(f"{cid:<28} {'PASS' if ok else 'FAIL'}  steps={result.get('steps', 0)}  "
-              f"tools={','.join(called) or '-'}  {elapsed:.1f}s{judge_note}")
-        for f in fails:
-            print(f"    - {f}")
-        rows.append((cid, case.get("category", "未分类"), ok, fails))
+        for _ in range(args.repeat):
+            reset_and_seed(case.get("setup"))
+            t0 = time.perf_counter()
+            result = run_agent(case["task"])
+            elapsed = time.perf_counter() - t0
+            fails = check_case(case, result)
+            trial_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "llm_calls": 0}
+            _add_usage(trial_usage, result.get("usage"))
+            judge_note = ""
 
-    print("-" * 100)
+            # ⑦ 内容层（judge）：样本带 judge 字段时，让裁判模型按 facts+rubric 打分
+            if judge_spec:
+                pass_score = judge_spec.get("pass_score", 4)
+                js = judge_answer(
+                    case.get("task", ""), result.get("final") or "",
+                    judge_spec.get("facts", ""), judge_spec.get("rubric", ""),
+                    pass_score=pass_score,
+                )
+                _add_usage(trial_usage, js.get("usage"))
+                if js["problems"]:
+                    fails.extend(f"judge: {p}" for p in js["problems"])
+                    judge_note = "judge=ERR"
+                else:
+                    judge_note = f"judge={js['score']}/5"
+                    if not js["passed"]:
+                        fails.append(
+                            f"judge 分数 {js['score']} 低于 pass_score {pass_score}：{js['reason']}"
+                        )
+
+            ok = not fails
+            passed_trials += ok
+            total_trials += 1
+            all_times.append(elapsed)
+            _add_usage(total_usage, trial_usage)
+            recent.append({
+                "ok": ok, "fails": fails, "elapsed": elapsed,
+                "steps": result.get("steps", 0),
+                "called": [t.get("name") for t in result.get("trace") or []],
+                "usage": trial_usage, "judge_note": judge_note,
+            })
+
+        k = sum(1 for r in recent if r["ok"])
+        n = len(recent)
+        last = recent[-1]
+        avg_t = sum(r["elapsed"] for r in recent) / n
+        avg_tok = sum(r["usage"]["total_tokens"] for r in recent) // n
+        verdict = "PASS" if k == n else ("FAIL" if k == 0 else "FLAKY")
+        judge_note = ("  " + last["judge_note"]) if last["judge_note"] else ""
+        print(f"{cid:<28} {verdict:<5} {k}/{n}  avg={avg_t:.1f}s  steps={last['steps']}  "
+              f"tools={','.join(last['called']) or '-'}  tok={avg_tok}{judge_note}")
+        seen = set()
+        for r in recent:
+            for f in r["fails"]:
+                if f not in seen:                 # N 次重复的同一失败原因只打一次
+                    seen.add(f)
+                    print(f"    - {f}")
+        rows.append({"id": cid, "category": case.get("category", "未分类"), "k": k, "n": n})
+
+    print("-" * 110)
     total = len(rows)
-    rate = passed / total if total else 0
+    rate = passed_trials / total_trials if total_trials else 0
+    flaky = [r for r in rows if 0 < r["k"] < r["n"]]
+    flaky_rate = len(flaky) / total if total else 0
     by_cat = defaultdict(lambda: [0, 0])
-    for _, cat, ok, _ in rows:
-        by_cat[cat][0] += ok
-        by_cat[cat][1] += 1
-    print(f"汇总: {passed}/{total} passed, 通过率 {rate:.1%}")
+    for r in rows:
+        by_cat[r["category"]][0] += r["k"]
+        by_cat[r["category"]][1] += r["n"]
+
+    p50 = percentile(all_times, 0.5)
+    p95 = percentile(all_times, 0.95)
+    print(f"汇总: {passed_trials}/{total_trials} trials passed, 整体通过率 {rate:.1%} | "
+          f"flaky {len(flaky)}/{total} ({flaky_rate:.0%})")
+    for r in flaky:
+        print(f"  - flaky: {r['id']} {r['k']}/{r['n']}")
     for cat, (p, n) in by_cat.items():
         print(f"  - {cat}: {p}/{n}")
+    print(f"性能: p50={p50:.2f}s  p95={p95:.2f}s  max={max(all_times) if all_times else 0:.2f}s | "
+          f"tokens: prompt={total_usage['prompt_tokens']} completion={total_usage['completion_tokens']} "
+          f"total={total_usage['total_tokens']} llm_calls={total_usage['llm_calls']}")
+
+    failed = False
     if rate < args.threshold:
-        print(f"未达到门槛 {args.threshold:.0%} -> exit 1")
+        print(f"未达到通过率门槛 {args.threshold:.0%} -> exit 1")
+        failed = True
+    if flaky_rate > args.max_flaky:
+        print(f"flaky 比例 {flaky_rate:.0%} 超过上限 {args.max_flaky:.0%} -> exit 1")
+        failed = True
+    if args.max_p95 is not None and p95 > args.max_p95:
+        print(f"p95 耗时 {p95:.2f}s 超过上限 {args.max_p95}s -> exit 1")
+        failed = True
+    if failed:
         return 1
-    print(f"达到门槛 {args.threshold:.0%} -> exit 0")
+    print("所有门槛通过 -> exit 0")
     return 0
 
 

@@ -41,7 +41,10 @@ def _build_user_prompt(task, final, facts, rubric):
 
 def judge_answer(task, final, facts, rubric, pass_score=4):
     """调裁判模型打分。返回值里的 passed 由我们自己按 score >= pass_score 算，不盲信模型。"""
-    result = {"ok": False, "score": None, "passed": False, "reason": "", "problems": []}
+    result = {
+        "ok": False, "score": None, "passed": False, "reason": "", "problems": [],
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "llm_calls": 0},
+    }
 
     key = (_get_setting("LLM_API_KEY") or "").strip()
     if not key:
@@ -74,10 +77,19 @@ def judge_answer(task, final, facts, rubric, pass_score=4):
         return result
 
     try:
-        raw = resp.json()["choices"][0]["message"]["content"]
+        data = resp.json()
+        raw = data["choices"][0]["message"]["content"]
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
     except (ValueError, KeyError, IndexError, TypeError) as e:
         result["problems"].append(f"裁判响应结构异常: {type(e).__name__}: {e}")
         return result
+
+    # 裁判这次调用的 token 也记下来（即使后面 JSON 不合格，钱也花了）
+    result["usage"]["llm_calls"] = 1
+    for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        v = usage.get(k)
+        if isinstance(v, int) and not isinstance(v, bool):
+            result["usage"][k] += v
 
     try:
         obj = json.loads(raw)

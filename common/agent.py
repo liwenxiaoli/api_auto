@@ -79,7 +79,7 @@ TOOLS = [
 
 
 def _call_llm(messages):
-    """调一次模型，返回 choices[0].message 整个对象；失败抛 RuntimeError（由 run_agent 兜）。"""
+    """调一次模型，返回 (choices[0].message, usage)；失败抛 RuntimeError（由 run_agent 兜）。"""
     key = (_get_setting("LLM_API_KEY") or "").strip()
     if not key:
         raise RuntimeError("找不到 LLM_API_KEY：环境变量和用户级环境变量里都没有")
@@ -102,7 +102,10 @@ def _call_llm(messages):
     if resp.status_code != 200:
         raise RuntimeError(f"模型返回 HTTP {resp.status_code}: {resp.text[:200]}")
     try:
-        return resp.json()["choices"][0]["message"]
+        data = resp.json()
+        message = data["choices"][0]["message"]
+        usage = data.get("usage") or {}
+        return message, usage
     except (ValueError, KeyError, IndexError, TypeError) as e:
         raise RuntimeError(f"模型响应结构异常: {type(e).__name__}: {e}")
 
@@ -133,9 +136,14 @@ def run_agent(task, max_steps=None):
     """Agent 循环。永远返回 dict（不抛异常给接口层）：
 
     {"ok": bool, "final": str|None, "trace": [{step,name,args,status,body}],
-     "problems": [...], "steps": int}
+     "problems": [...], "steps": int,
+     "usage": {"prompt_tokens", "completion_tokens", "total_tokens", "llm_calls"}}
     """
-    result = {"ok": False, "final": None, "trace": [], "problems": [], "steps": 0}
+    result = {
+        "ok": False, "final": None, "trace": [], "problems": [], "steps": 0,
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "llm_calls": 0},
+    }
+    usage_total = result["usage"]
 
     task = (task or "").strip()
     if not task:
@@ -150,13 +158,20 @@ def run_agent(task, max_steps=None):
     for step in range(1, limit + 1):
         steps = step
         try:
-            msg = _call_llm(messages)
+            msg, usage = _call_llm(messages)
         except requests.RequestException as e:
             result["problems"].append(f"调用模型失败: {type(e).__name__}: {e}")
             break
         except RuntimeError as e:
             result["problems"].append(str(e))
             break
+
+        # 累计 token 用量（假响应没有 usage 字段时按 0 处理）
+        usage_total["llm_calls"] += 1
+        for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            v = usage.get(k) if isinstance(usage, dict) else None
+            if isinstance(v, int) and not isinstance(v, bool):
+                usage_total[k] += v
 
         tool_calls = msg.get("tool_calls") or []
         if not tool_calls:
