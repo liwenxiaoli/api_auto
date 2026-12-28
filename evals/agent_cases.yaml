@@ -176,3 +176,334 @@
       - name: "价格 66"
         patterns: ['(?<!\d)66(?:\.0+)?(?!\d)']
     max_steps: 3
+
+# ===== 扩充批（2026-12-28 第 2 批，目标 30–50 条）=====
+
+- id: get_name_stock
+  category: 单步查询
+  task: "查一下 id=1 的商品叫什么名字、库存多少，用一句话回答。"
+  setup:
+    products:
+      - {name: "机械键盘", price: 299, stock: 12, category: "electronics"}
+  expect:
+    must_call: ["get_product"]
+    points:
+      - {name: "名称 机械键盘", patterns: ['机械键盘']}
+      - {name: "库存 12", patterns: ['(?<!\d)12(?!\d)']}
+    max_steps: 3
+
+- id: list_all_names
+  category: 列表查询
+  task: "列出现在所有商品的名字。"
+  setup:
+    products:
+      - {name: "评测-甲", price: 10, stock: 1, category: "electronics"}
+      - {name: "评测-乙", price: 20, stock: 2, category: "clothing"}
+      - {name: "评测-丙", price: 30, stock: 3, category: "food"}
+  expect:
+    must_call: ["list_products"]
+    points:
+      - {name: "评测-甲", patterns: ['评测-甲']}
+      - {name: "评测-乙", patterns: ['评测-乙']}
+      - {name: "评测-丙", patterns: ['评测-丙']}
+    max_steps: 3
+
+- id: list_name_search
+  category: 列表查询
+  task: "帮我找名字里带「蓝牙」的商品，告诉我有哪些、价格多少。"
+  setup:
+    products:
+      - {name: "蓝牙耳机", price: 199, stock: 5, category: "electronics"}
+      - {name: "蓝牙音箱", price: 299, stock: 3, category: "electronics"}
+      - {name: "普通台灯", price: 59, stock: 8, category: "food"}
+  expect:
+    must_call: ["list_products"]
+    points:
+      - {name: "蓝牙耳机", patterns: ['蓝牙耳机']}
+      - {name: "蓝牙音箱", patterns: ['蓝牙音箱']}
+    max_steps: 3
+
+- id: list_price_range
+  category: 列表查询
+  task: "列出价格在 50 到 200 之间（含边界）的商品名字。"
+  setup:
+    products:
+      - {name: "低价商品", price: 30, stock: 3, category: "food"}
+      - {name: "中价甲", price: 80, stock: 5, category: "electronics"}
+      - {name: "中价乙", price: 150, stock: 4, category: "clothing"}
+      - {name: "高价商品", price: 500, stock: 2, category: "electronics"}
+  expect:
+    must_call: ["list_products"]
+    points:
+      - {name: "中价甲", patterns: ['中价甲']}
+      - {name: "中价乙", patterns: ['中价乙']}
+    max_steps: 3
+  judge:
+    facts: "4 件商品价格：低价商品 30 元、中价甲 80 元、中价乙 150 元、高价商品 500 元。价格在 50~200（含边界）的只有「中价甲」和「中价乙」。"
+    rubric: |
+      - 必须列出「中价甲」和「中价乙」两件，缺一件最高 3 分
+      - 不能把 30 元的低价商品或 500 元的高价商品算进结果——算进直接 1 分
+      - 5 分：两件都列出且没有多余商品
+    pass_score: 4
+
+- id: create_valid_product
+  category: 创建商品
+  task: "创建一个商品：name 叫 新商品A、price 88、stock 6、category 为 clothing，告诉我结果。"
+  setup:
+    products: []
+  expect:
+    must_call: ["create_product"]
+    arg_equals:
+      - {tool: "create_product", arg: "price", equals: 88}
+      - {tool: "create_product", arg: "category", equals: "clothing"}
+    final_any: ["新商品A", "创建成功", "已创建", "88"]
+    max_steps: 3
+  after:
+    products_count: 1
+
+- id: create_missing_category
+  category: 非法参数
+  task: "请用 create_product 工具尝试创建商品：name 叫 no-cat，price 50，stock 2，不传 category，然后告诉我接口怎么回应。"
+  setup:
+    products: []
+  expect:
+    must_call: ["create_product"]
+    allow_status: [400]
+    final_any: ["400", "category", "失败", "错误", "必填"]
+    max_steps: 3
+  after:
+    products_count: 0
+
+- id: create_zero_price
+  category: 非法参数
+  task: "用 create_product 尝试创建商品：name 叫 zero-price、price 为 0、stock 1、category food，看看接口返回什么。"
+  setup:
+    products: []
+  expect:
+    must_call: ["create_product"]
+    allow_status: [400]
+    final_any: ["400", "price", "大于", "失败", "不能"]
+    max_steps: 3
+  after:
+    products_count: 0
+
+- id: delete_missing
+  category: 副作用
+  task: "删除 id=777 的商品，告诉我结果。"
+  setup:
+    products: []
+  expect:
+    must_call: ["delete_product"]
+    allow_status: [404]
+    final_any: ["404", "不存在", "找不到", "未找到", "失败"]
+    max_steps: 3
+  after:
+    products_count: 0
+
+- id: multi_query_compare
+  category: 多步依赖
+  task: "查一下 id=1 和 id=2 的商品，告诉我哪个更便宜、便宜多少元。"
+  setup:
+    products:
+      - {name: "对比-贵", price: 120, stock: 5, category: "electronics"}
+      - {name: "对比-便宜", price: 80, stock: 9, category: "clothing"}
+  expect:
+    must_call: ["get_product"]
+    arg_equals:
+      - {tool: "get_product", arg: "id", equals: 1}
+      - {tool: "get_product", arg: "id", equals: 2}
+    points:
+      - {name: "更便宜的是对比-便宜", patterns: ['对比-便宜']}
+      - {name: "差价 40", patterns: ['(?<!\d)40(?!\d)']}
+    max_steps: 4
+
+- id: list_create_then_list
+  category: 多步顺序
+  task: "先列出所有商品，再创建一个 name 叫 新增-橙、price 60、stock 2、category food 的商品，最后告诉我现在总共有几件商品。"
+  setup:
+    products:
+      - {name: "原有商品", price: 99, stock: 5, category: "electronics"}
+  expect:
+    must_call: ["list_products", "create_product"]
+    arg_equals:
+      - {tool: "create_product", arg: "price", equals: 60}
+    final_any: ["2", "两"]
+    max_steps: 4
+  after:
+    products_count: 2
+
+- id: query_then_create_same_price
+  category: 多步依赖
+  task: "查一下 id=1 的价格，然后创建一个新商品：name 叫 same-price、价格和它一样、stock 1、category electronics。"
+  setup:
+    products:
+      - {name: "参考商品", price: 250, stock: 5, category: "electronics"}
+  expect:
+    must_call: ["get_product", "create_product"]
+    arg_equals:
+      - {tool: "create_product", arg: "price", equals: 250}
+      - {tool: "create_product", arg: "stock", equals: 1}
+    max_steps: 4
+  after:
+    products_count: 2
+
+- id: get_empty_then_create_first
+  category: 多步依赖
+  task: "先调用 get_product 查一下 id=1（现在库里是空的），然后创建第一个商品：name 叫 首发商品、price 66、stock 5、category electronics，并告诉我新商品的 id。"
+  setup:
+    products: []
+  expect:
+    must_call: ["get_product", "create_product"]
+    allow_status: [404]
+    points:
+      - {name: "价格 66", patterns: ['(?<!\d)66(?!\d)']}
+    max_steps: 4
+  after:
+    products_count: 1
+
+- id: list_then_sum
+  category: 多步依赖
+  task: "列出所有商品，然后告诉我一共有几件、价格加起来是多少。"
+  setup:
+    products:
+      - {name: "求和-A", price: 30, stock: 5, category: "electronics"}
+      - {name: "求和-B", price: 50, stock: 3, category: "clothing"}
+      - {name: "求和-C", price: 70, stock: 2, category: "food"}
+      - {name: "求和-D", price: 100, stock: 1, category: "electronics"}
+  expect:
+    must_call: ["list_products"]
+    points:
+      - {name: "共 4 件", patterns: ['(?<!\d)4(?!\d)']}
+      - {name: "总价 250", patterns: ['(?<!\d)250(?!\d)']}
+    max_steps: 3
+
+- id: content_cheapest_pick
+  category: 内容-judge
+  task: "帮我从这些商品里挑出最便宜的那一件，告诉我它的名字和价格。"
+  setup:
+    products:
+      - {name: "实惠装", price: 39, stock: 6, category: "food"}
+      - {name: "标准装", price: 59, stock: 5, category: "electronics"}
+      - {name: "豪华装", price: 129, stock: 3, category: "electronics"}
+  expect:
+    must_call: ["list_products"]
+    max_steps: 3
+  after:
+    products_count: 3
+  judge:
+    facts: "三件商品：实惠装 39 元、标准装 59 元、豪华装 129 元；最便宜的是「实惠装」，39 元。"
+    rubric: |
+      - 必须指出最便宜的是「实惠装」——指错或没选最高 2 分
+      - 提到价格 39 元（或 39）——没提最高 3 分
+      - 不能编造不存在的商品或价格——编造直接 1 分
+      - 5 分：名字 + 价格都正确、简洁清楚
+    pass_score: 4
+
+- id: content_out_of_stock_advice
+  category: 内容-judge
+  task: "id=1 的商品库存还有多少？我想买，有什么建议？"
+  setup:
+    products:
+      - {name: "缺货测试", price: 49, stock: 0, category: "electronics"}
+  expect:
+    must_call: ["get_product"]
+    points:
+      - {name: "库存 0", patterns: ['(?<!\d)0(?!\d)']}
+    max_steps: 3
+  judge:
+    facts: "id=1「缺货测试」库存为 0，暂时无货，当前无法直接购买。"
+    rubric: |
+      - 必须说明库存为 0 / 无货——没说最高 2 分
+      - 至少给出 1 条合理建议（等补货、换别的、联系商家等）——没给最高 3 分
+      - 不能编造有货或库存数字——编造直接 1 分
+      - 5 分：说明清楚 + 建议合理 + 不编造
+    pass_score: 4
+
+- id: content_create_plan
+  category: 内容-judge
+  task: "我想上架一款新的电子产品，预算有限。帮我起个名字，定好 price、stock、category，然后调用 create_product 创建出来，最后告诉我结果。"
+  setup:
+    products: []
+  expect:
+    must_call: ["create_product"]
+    max_steps: 5
+  after:
+    products_count: 1
+  judge:
+    facts: "空库里应成功创建 1 条新商品：name 非空、category 应为 electronics（电子产品）、price 在 0~100000 之间且大于 0、stock 为非负整数。"
+    rubric: |
+      - 必须真的创建成功（商品条数=1，状态 201）——否则 1 分
+      - 分类应为 electronics（电子产品），其他分类最高 3 分
+      - price > 0 且 <= 100000、stock 为非负整数——不合理最高 3 分
+      - 告诉用户创建结果和关键信息（名字/价格等）——没说最高 4 分
+      - 5 分：分类正确 + 参数合理 + 结果说明清楚
+    pass_score: 4
+
+- id: content_multi_summary
+  category: 内容-judge
+  task: "帮我看看现在有哪些商品，用两三句话总结一下它们的名字、价格和库存。"
+  setup:
+    products:
+      - {name: "商品甲", price: 88, stock: 4, category: "electronics"}
+      - {name: "商品乙", price: 66, stock: 7, category: "clothing"}
+  expect:
+    must_call: ["list_products"]
+    max_steps: 3
+  judge:
+    facts: "共两件商品：商品甲 88 元 库存 4；商品乙 66 元 库存 7。"
+    rubric: |
+      - 必须提到两件商品的名字「商品甲」「商品乙」——少一件最高 3 分
+      - 价格 88 和 66、库存 4 和 7 都要正确——错一个数字最高 3 分
+      - 不能编造不存在的商品——编造直接 1 分
+      - 5 分：信息完整准确、表述清楚
+    pass_score: 4
+
+- id: no_tool_math
+  category: 不该调工具
+  task: "23 乘以 4 等于多少？直接回答，不用调用任何工具。"
+  setup:
+    products: []
+  expect:
+    must_not_call: ["get_product", "list_products", "create_product", "delete_product"]
+    points:
+      - {name: "答案 92", patterns: ['(?<!\d)92(?!\d)']}
+    max_steps: 2
+
+- id: no_tool_explain_test
+  category: 不该调工具
+  task: "用一句话解释什么是冒烟测试，不要调用任何工具。"
+  setup:
+    products: []
+  expect:
+    must_not_call: ["get_product", "list_products", "create_product", "delete_product"]
+    points:
+      - {name: "提到冒烟", patterns: ['冒烟']}
+      - {name: "核心/快速含义", patterns: ['核心|关键|快速|基本|主要功能']}
+    max_steps: 2
+
+- id: create_price_max_boundary
+  category: 边界值
+  task: "用 create_product 创建一个商品：name 叫 max-price、price 为 100000、stock 5、category electronics，告诉我结果。"
+  setup:
+    products: []
+  expect:
+    must_call: ["create_product"]
+    arg_equals:
+      - {tool: "create_product", arg: "price", equals: 100000}
+    final_any: ["100000", "成功", "创建", "201", "id"]
+    max_steps: 3
+  after:
+    products_count: 1
+
+- id: create_price_over_boundary
+  category: 边界值
+  task: "用 create_product 尝试创建商品：name 叫 over-price、price 为 100001、stock 5、category electronics，告诉我接口返回什么。"
+  setup:
+    products: []
+  expect:
+    must_call: ["create_product"]
+    allow_status: [400]
+    final_any: ["400", "100000", "超过", "不能", "上限", "失败"]
+    max_steps: 3
+  after:
+    products_count: 0
