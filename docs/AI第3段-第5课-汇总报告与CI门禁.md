@@ -69,7 +69,7 @@ EXIT=1
 |---|---|---|---|
 | `smoke.yml` | push / PR | 5 条冒烟 pytest | 否 |
 | `api-test.yml` | 每天定时 + 手动 | mock 全量 pytest | 否 |
-| **`eval.yml`（新）** | **手动 + 每周一 11:00（北京）** | `evals/run_eval.py` 正常集 + 安全集 | **是（要 secret）** |
+| **`eval.yml`（新）** | **仅手动（workflow_dispatch）** | `evals/run_eval.py` 正常集 + 安全集 | **是（要 secret）** |
 
 真模型评测花钱、慢、有随机性、会 `POST /reset` 清数据，不能拖慢每次 push；但效果/安全退化又不能不知道，所以单独定时+手动跑，并用退出码做门禁。
 
@@ -77,7 +77,7 @@ EXIT=1
 
 - `on`：
   - `workflow_dispatch`：输入 `repeat`（默认 1）、`threshold`（默认 0.9）；
-  - `schedule: cron '0 3 * * 1'`（UTC 周一 03:00 = 北京 11:00）；
+  - ~~`schedule: cron '0 3 * * 1'`（UTC 周一 03:00 = 北京 11:00）~~ —— **2026-12-28 晚改为仅手动**：避免定时自动消耗 token；需要定时时把注释掉的 `schedule` 两行放开即可；
   - **没有 push**。
 - `concurrency: group eval-${{ github.ref }}, cancel-in-progress: true`；
 - job `agent-eval`：`ubuntu-latest`、`timeout-minutes: 15`；

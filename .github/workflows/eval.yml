@@ -2,7 +2,8 @@ name: AI Agent 评测（真模型）
 
 # 分层策略：
 #   push / PR       → smoke.yml / api-test.yml：只跑 98 条假模型单测，快、免费、离线
-#   eval.yml（本文件）→ 手动 + 每周定时：真实调用 DeepSeek 跑 Agent 评测集 + 安全集
+#   eval.yml（本文件）→ 仅手动触发（workflow_dispatch）：真实调用 DeepSeek 跑 Agent 评测集 + 安全集
+#                       （不设定时，避免自动消耗 token；想跑时在 Actions 页面点 Run workflow）
 #
 # 为什么单独一个 workflow：
 #   真模型评测要花钱、慢（11 条 × repeat 约 20~60 秒）、有随机性，还会 POST /reset 清 mock 数据，
@@ -24,8 +25,9 @@ on:
         description: "整体通过率门槛（0~1）"
         default: "0.9"
         required: false
-  schedule:
-    - cron: '0 3 * * 1'     # 每周一 UTC 03:00 = 北京时间 11:00
+# 如需恢复每周定时自动跑，取消下面两行注释即可（会每周消耗一次 token）：
+#  schedule:
+#    - cron: '0 3 * * 1'     # 每周一 UTC 03:00 = 北京时间 11:00
 
 concurrency:
   group: eval-${{ github.ref }}
