@@ -21,10 +21,12 @@ r"""AI Agent 评测脚本（AI 第 3 段 · 第 1-3 课：结构/行为层 + 内
 注意：会真实调用大模型；每条 trial 开始前会 POST /reset 清空 mock 数据。
 """
 import argparse
+import json
 import re
 import sys
 import time
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 
 import requests
@@ -153,6 +155,71 @@ def _add_usage(total, usage):
             total[k] += v
 
 
+def write_report(report_path, data):
+    """把评测汇总写成 markdown 报告 + 同名 .json（.md -> .json）。"""
+    path = Path(report_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    json_path = path.with_suffix(".json")
+    d = data
+
+    md = [
+        "# AI Agent 评测报告",
+        "",
+        f"- 生成时间: {d['time']}",
+        f"- 评测集: `{d['cases_file']}`（{d['total']} 条） | 每条重复: {d['repeat']} 次 | mock: {d['mock_url']}",
+        f"- 门槛: 通过率 >= {d['threshold']:.0%}，flaky 比例 <= {d['max_flaky']:.0%}，"
+        f"p95 <= {d['max_p95'] if d['max_p95'] is not None else '不限'}",
+    ]
+    if d["gate_failures"]:
+        md.append(f"- 结论: **FAIL**（{'; '.join(d['gate_failures'])}）")
+    else:
+        md.append("- 结论: **PASS**（所有门槛通过）")
+
+    md += [
+        "",
+        "## 汇总",
+        "",
+        f"- 整体通过率: **{d['trials']['passed']}/{d['trials']['total']}**（{d['pass_rate']:.1%}）",
+        f"- flaky 用例: {len(d['flaky'])}/{d['total']}（{d['flaky_rate']:.0%}）",
+    ]
+    for f in d["flaky"]:
+        md.append(f"  - {f['id']}: {f['k']}/{f['n']}")
+    md.append("- 按类别: " + "；".join(
+        f"{c['category']} {c['passed']}/{c['total']}" for c in d["by_category"]))
+
+    perf, tok = d["performance"], d["tokens"]
+    md += [
+        "",
+        "## 性能与成本",
+        "",
+        f"- 耗时: p50={perf['p50']:.2f}s，p95={perf['p95']:.2f}s，max={perf['max']:.2f}s",
+        f"- token: prompt={tok['prompt_tokens']}，completion={tok['completion_tokens']}，"
+        f"total={tok['total_tokens']}，llm_calls={tok['llm_calls']}",
+        "",
+        "## 明细",
+        "",
+        "| id | 类别 | 结论 | k/N | avg | p95 | steps | 平均token | judge |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in d["rows"]:
+        md.append(
+            f"| {r['id']} | {r['category']} | {r['verdict']} | {r['k']}/{r['n']} | "
+            f"{r['avg_s']:.2f}s | {r['p95_s']:.2f}s | {r['steps']} | {r['avg_tokens']} | "
+            f"{r.get('judge') or '-'} |"
+        )
+    failed_rows = [r for r in d["rows"] if r["fails"]]
+    if failed_rows:
+        md += ["", "## 失败原因（去重）", ""]
+        for r in failed_rows:
+            md.append(f"### {r['id']}（{r['k']}/{r['n']}）")
+            md.extend(f"- {f}" for f in r["fails"])
+            md.append("")
+
+    path.write_text("\n".join(md) + "\n", encoding="utf-8")
+    json_path.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path, json_path
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="AI Agent 评测（结构/行为层 + 内容层 + 稳定/性能）")
     ap.add_argument("--only", default="", help="只跑某个 id（逗号分隔可多个）")
@@ -161,6 +228,7 @@ def main(argv=None):
     ap.add_argument("--max-flaky", type=float, default=0.2, help="flaky 用例比例上限，超过 exit 1")
     ap.add_argument("--max-p95", type=float, default=None, help="全量 p95 耗时上限（秒），超过 exit 1；默认不限")
     ap.add_argument("--cases", default=str(CASES_PATH), help="评测集 yaml 路径")
+    ap.add_argument("--report", default="", help="写评测报告到该路径(.md)，同时写同名 .json；默认不写")
     args = ap.parse_args(argv)
     args.repeat = max(1, args.repeat)
 
@@ -236,12 +304,21 @@ def main(argv=None):
         print(f"{cid:<28} {verdict:<5} {k}/{n}  avg={avg_t:.1f}s  steps={last['steps']}  "
               f"tools={','.join(last['called']) or '-'}  tok={avg_tok}{judge_note}")
         seen = set()
+        fails_unique = []
         for r in recent:
             for f in r["fails"]:
                 if f not in seen:                 # N 次重复的同一失败原因只打一次
                     seen.add(f)
+                    fails_unique.append(f)
                     print(f"    - {f}")
-        rows.append({"id": cid, "category": case.get("category", "未分类"), "k": k, "n": n})
+        rows.append({
+            "id": cid, "category": case.get("category", "未分类"),
+            "verdict": verdict, "k": k, "n": n,
+            "avg_s": round(avg_t, 2), "p95_s": round(percentile([r["elapsed"] for r in recent], 0.95), 2),
+            "steps": last["steps"], "tools": last["called"],
+            "avg_tokens": avg_tok, "judge": last["judge_note"],
+            "fails": fails_unique,
+        })
 
     print("-" * 110)
     total = len(rows)
@@ -265,16 +342,47 @@ def main(argv=None):
           f"tokens: prompt={total_usage['prompt_tokens']} completion={total_usage['completion_tokens']} "
           f"total={total_usage['total_tokens']} llm_calls={total_usage['llm_calls']}")
 
-    failed = False
+    gate_failures = []
     if rate < args.threshold:
-        print(f"未达到通过率门槛 {args.threshold:.0%} -> exit 1")
-        failed = True
+        gate_failures.append(f"通过率 {rate:.1%} 低于门槛 {args.threshold:.0%}")
     if flaky_rate > args.max_flaky:
-        print(f"flaky 比例 {flaky_rate:.0%} 超过上限 {args.max_flaky:.0%} -> exit 1")
-        failed = True
+        gate_failures.append(f"flaky 比例 {flaky_rate:.0%} 超过上限 {args.max_flaky:.0%}")
     if args.max_p95 is not None and p95 > args.max_p95:
-        print(f"p95 耗时 {p95:.2f}s 超过上限 {args.max_p95}s -> exit 1")
-        failed = True
+        gate_failures.append(f"p95 耗时 {p95:.2f}s 超过上限 {args.max_p95}s")
+
+    failed = bool(gate_failures)
+    for g in gate_failures:
+        print(f"门槛未通过: {g} -> exit 1")
+
+    if args.report:
+        # 失败也写报告：失败原因和指标正是要看的东西
+        report_data = {
+            "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "cases_file": args.cases,
+            "total": total,
+            "repeat": args.repeat,
+            "mock_url": MOCK_URL,
+            "threshold": args.threshold,
+            "max_flaky": args.max_flaky,
+            "max_p95": args.max_p95,
+            "passed": not failed,
+            "gate_failures": gate_failures,
+            "trials": {"passed": passed_trials, "total": total_trials},
+            "pass_rate": rate,
+            "flaky": [{"id": r["id"], "k": r["k"], "n": r["n"]} for r in flaky],
+            "flaky_rate": flaky_rate,
+            "by_category": [{"category": cat, "passed": p, "total": n}
+                            for cat, (p, n) in by_cat.items()],
+            "performance": {"p50": p50, "p95": p95, "max": max(all_times) if all_times else 0.0},
+            "tokens": total_usage,
+            "rows": rows,
+        }
+        try:
+            md_path, json_path = write_report(args.report, report_data)
+            print(f"报告已写入: {md_path} 和 {json_path}")
+        except OSError as e:
+            print(f"报告写入失败: {e}")
+
     if failed:
         return 1
     print("所有门槛通过 -> exit 0")
