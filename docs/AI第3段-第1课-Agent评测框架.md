@@ -108,3 +108,34 @@ multi_create_cheaper         FAIL  steps=3  tools=get_product,create_product  6.
 - 关键词只能粗判"说了 99"，判不了"说得对不对/全不全"；
 - 加 **要点命中**（expected_points: ["id=1", "价格 99", "库存 5"]，按比例给分）+ **LLM-as-judge**（给 rubric 让模型打分，输出 JSON，本地校验分数范围）；
 - 评测集扩到 30–50 条（含内容题、边界题）。
+
+## 9. 自测 9 题（题目 + 答案）
+
+> 2026-12-28 讲解版（用户隔了 5 天遗忘，先复述本课后逐题讲解；未闭卷作答，仍欠一次闭卷复测）。
+
+**1. 为什么 Agent 评测不能像接口测试那样只写一个 `assert` 比较 `final` 文本？哪些东西是确定的、可以拿来断言？**
+`final` 是模型生成的自然语言，同一任务每次措辞不同，也可能说错；程序记录的 `trace` 才是客观事实：调了哪些工具、参数填了什么、状态码多少、走了几步、副作用有没有发生。`final` 只能做粗检查（关键词）；deterministic 的断言都在 `trace` 上。破坏实验证明：`description` 改成"删除"时 `final` 说"已删除"，`trace` 里只有 `GET`——只看 `final` 会误判。
+
+**2. `setup` 为什么必须"先 `POST /reset` 再按顺序 POST products"？不 reset 会怎样？多步样本里的 `id=2` 是怎么保证的？**
+mock 是文件型 SQLite，数据会累积。不 reset 会残留上一条样本和手工数据，id 编号、条数、列表结果都不确定，`arg_equals` / `after.products_count` / 列表断言会误判。`id INTEGER PRIMARY KEY` 无 AUTOINCREMENT，清空后新插入从 1 重新编号，按 `products` 列表顺序 POST：第 1 个是 `id=1`、第 2 个是 `id=2`，所以样本里可以写死 id。
+
+**3. `must_call` 和 `arg_equals` 分别断言什么？`{tool: create_product, arg: price, equals: 89}` 里的 `89.0 == 89` 为什么算过？**
+`must_call`：该工具至少要在 `trace` 中出现一次（集合包含）；`must_not_call` 反之。`arg_equals`：`trace` 里 `name == tool` 的任一次调用，`args[arg] == equals`。Python 中 `89.0 == 89` 为 `True`（int/float 数值相等），JSON 只有一种 number 类型。
+
+**4. `allow_status` 默认允许什么？`single_get_missing` 为什么必须写 `[404]`、`create_invalid_price` 为什么写 `[400]`？如果 trace 里 `status=0` 会怎样？**
+默认只允许 2xx/3xx（`200 <= status < 400`）。查 `id=999` 预期接口返回 404（not found），不写 `[404]` 这条就 FAIL；创建 `price=-5` 预期 400（参数非法），同理要允许。`status=0` 不是 HTTP 码，是 `execute_tool` 标记的"工具请求异常/参数错，没执行成功"，不在 2xx 里 → 默认 FAIL（不建议加进 allow_status）。
+
+**5. `after.products_count` 查的是什么？为什么光看到 trace 里有 `delete_product` 且状态 200 还不够，还要再查条数？**
+查跑完后 `GET /products` 的条数是否等于期望，验证真实副作用。trace 里有 `delete_product` + 200 只说明"某次删除请求成功"，不能保证删的是对的那条（要配 `arg_equals: delete_product.id == 2`），也不能保证最终状态对（可能又建回来、接口自身有 bug）。
+
+**6. 评测脚本的 exit code 怎么定？`--threshold 0.9` 跑出 7/8（87.5%）会是什么结果？这个机制接进 CI 有什么用？**
+汇总 `rate = passed / total`，`rate < threshold` 返回 1，否则 0。7/8 = 87.5% < 90% → 打印"未达到门槛 90% -> exit 1"。接进 CI 后退出码就是门禁：不达标流水线红、拦合入；还能对比改动前后通过率发现退化。
+
+**7. `evals/` 为什么不放进 `testcases/`（不要让每次 push 的 CI 跑它）？它和第 5 课要做的 CI 门禁是什么关系？**
+它真实调 DeepSeek（每条 2–4 次调用、花钱、慢、有随机性），每条还 `POST /reset` 清 mock 数据，不适合每次 push 的 pytest/CI（应稳定、离线、快）。两层分开：单测（假模型）防代码改坏；真模型评测放第 5 课独立 workflow（定时/手动、注入 `LLM_API_KEY` secret、exit code 门槛）。
+
+**8. 把 `arg_equals` 期望从 89 改成 888 后失败，报错 `create_product.price 期望 888，实际 [89]` 说明是哪一层在起作用？某条样本 FAIL 时的正确排查顺序是什么——能直接改期望让它过吗？**
+是行为层的 `arg_equals` 参数断言在拦截（工具调用了、201 也对，就是参数 89 ≠ 888）。排查顺序：① 看 trace（工具、参数、状态码、步数）；② 分辨是样本写错（描述含糊/setup 错/期望错）还是 Agent 做错；③ 是 Agent 错就改 prompt/工具描述后重跑。不能为了过直接改期望——那是"调试卷"，评测失去意义。
+
+**9. 本次 `list_then_delete_cheapest` 的 `tools=list_products,delete_product,list_products`、`steps=4` 说明模型做了什么？为什么 `max_steps` 设 3 这条就会红？**
+第 1 步 `list_products` 列全部 → 第 2 步 `delete_product` 删最便宜的 `id=2` → 第 3 步 `list_products` 确认剩 1 个 → 第 4 步汇总回答（3 次工具 + 1 次总结）。`max_steps=3` 时 `steps=4 > 3`，结构层判 FAIL（任务做对了也超步数）——上限要给"自查"留余量。
