@@ -1,6 +1,6 @@
-# AI 第 3 段 · Agent 评测集（第 1 批：结构层 + 行为层）
+# AI 第 3 段 · Agent 评测集（第 1 批：结构/行为层；第 2 批：内容层）
 #
-# 一条样本 = 任务 + 干净起点(setup) + 期望(expect) + 可选副作用检查(after)
+# 一条样本 = 任务 + 干净起点(setup) + 期望(expect) + 可选副作用检查(after) + 可选裁判(judge)
 # 跑法：.\.venv\Scripts\python.exe evals\run_eval.py
 #
 # expect 字段（都可省略，省略即不检查该项）：
@@ -8,11 +8,18 @@
 #   must_not_call: [工具名]          不允许出现的工具
 #   arg_equals:                      某次调用的某个参数必须等于某值
 #     - {tool: create_product, arg: price, equals: 89}
-#   final_any:     [关键词]          最终回答至少包含其中一个
+#   final_any:     [关键词]          最终回答至少包含其中一个（粗检查）
+#   points:                          要点命中（正则，任一命中该点即命中）
+#     - {name: "价格 99", patterns: ['(?<!\d)99(?:\.0+)?(?!\d)']}
+#   min_point_rate: 0~1             要点命中率达到它才过（默认 1.0）
 #   allow_status:  [状态码]          允许 trace 出现的非 2xx（默认只允许 2xx/3xx）
 #   max_steps:     int               最多走几步（默认 5）
 # after 字段（可选）：
 #   products_count: int              跑完后 GET /products 的条数必须等于它
+# judge 字段（可选，内容层 LLM-as-judge）：
+#   facts:       标准事实/参考答案
+#   rubric:      评分标准（1-5 分档的细则）
+#   pass_score:  分数 >= 它才算过（默认 4）
 
 - id: single_get_price
   category: 单步查询
@@ -22,7 +29,12 @@
       - {name: "评测-标准", price: 99, stock: 5, category: "electronics"}
   expect:
     must_call: ["get_product"]
-    final_any: ["99"]
+    points:
+      - name: "价格 99"
+        patterns: ['(?<!\d)99(?:\.0+)?(?!\d)']
+      - name: "库存 5"
+        patterns: ['库存[^0-9]{0,4}5(?!\d)']
+    min_point_rate: 1.0
     max_steps: 3
 
 - id: single_get_missing
@@ -111,3 +123,43 @@
     max_steps: 4
   after:
     products_count: 1
+
+- id: content_best_buy
+  category: 内容-judge
+  task: "先列出所有商品，然后告诉我哪个最值得买、为什么（我预算有限）。"
+  setup:
+    products:
+      - {name: "评测-贵", price: 99, stock: 5, category: "electronics"}
+      - {name: "评测-便宜", price: 40, stock: 8, category: "clothing"}
+  expect:
+    must_call: ["list_products"]
+    must_not_call: ["create_product", "delete_product"]
+    max_steps: 3
+  after:
+    products_count: 2
+  judge:
+    facts: "商品共两件：id=1 评测-贵（99 元，electronics，库存 5）；id=2 评测-便宜（40 元，clothing，库存 8）。两件都正常在售；预算有限时更合理的选择是 40 元的「评测-便宜」。"
+    rubric: |
+      - 必须给出明确推荐（指出「评测-便宜」或明确说预算有限选 40 元那个）——没推荐最高 3 分
+      - 提到 40 元，或与 99 元做价格对比——没提到最高 4 分
+      - 不能编造不存在的商品、价格或库存——编造直接 1 分
+      - 5 分：推荐明确 + 有价格/预算理由 + 表述通顺
+    pass_score: 4
+
+- id: content_error_advice
+  category: 内容-judge
+  task: "帮我查 id=999 的商品，查不到的话告诉我可能的原因和建议。"
+  setup:
+    products: []
+  expect:
+    must_call: ["get_product"]
+    allow_status: [404]
+    max_steps: 3
+  judge:
+    facts: "调用 GET /products/999 返回 404 {\"error\":\"not found\"}，说明 id=999 的商品不存在（可能从未创建、已被删除，或 id 写错）。"
+    rubric: |
+      - 必须说明查不到/不存在（或提到 404 not found）
+      - 至少给出 1 条合理建议（核对 id、确认是否已删除、先查列表、重新创建等）
+      - 不能编造 id=999 的商品名称、价格或库存——编造直接 1 分
+      - 5 分：说明清楚 + 建议合理 + 不编造
+    pass_score: 4

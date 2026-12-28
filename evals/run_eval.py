@@ -1,4 +1,4 @@
-r"""AI Agent 评测脚本（AI 第 3 段 · 第 1 课：结构层 + 行为层）。
+r"""AI Agent 评测脚本（AI 第 3 段 · 第 1-2 课：结构/行为层 + 内容层）。
 
 跑法（先在另一个窗口起 mock）：
     .\.venv\Scripts\python.exe mock\app.py
@@ -6,9 +6,16 @@ r"""AI Agent 评测脚本（AI 第 3 段 · 第 1 课：结构层 + 行为层）
     .\.venv\Scripts\python.exe evals\run_eval.py --only multi_create_cheaper
     .\.venv\Scripts\python.exe evals\run_eval.py --threshold 0.9
 
+判分：
+- 行为层（确定性）：工具名 must_call/must_not_call、状态码 allow_status、参数 arg_equals、副作用 after
+- 内容层（粗）：final_any 关键词
+- 内容层（要点）：points（正则，任一命中算该点命中）+ min_point_rate
+- 内容层（judge）：case 带 judge 字段时调 evals/judge.py 的裁判模型打分，score >= pass_score 才算过
+
 注意：会真实调用大模型；每条样本开始前会 POST /reset 清空 mock 数据。
 """
 import argparse
+import re
 import sys
 import time
 from collections import defaultdict
@@ -18,10 +25,15 @@ import requests
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-from common.agent import MOCK_URL, run_agent
+EVAL_DIR = Path(__file__).resolve().parent
+for _p in (str(ROOT), str(EVAL_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-CASES_PATH = Path(__file__).resolve().parent / "agent_cases.yaml"
+from common.agent import MOCK_URL, run_agent
+from judge import judge_answer
+
+CASES_PATH = EVAL_DIR / "agent_cases.yaml"
 
 
 def load_cases(path=CASES_PATH):
@@ -88,6 +100,19 @@ def check_case(case, result):
     if kws and not any(k in final for k in kws):
         fails.append(f"final 未包含任一关键词 {kws}")
 
+    # ⑤-b 内容层（要点）：每个 point 的 patterns 里任一正则 search 命中 = 该点命中
+    points = expect.get("points") or []
+    if points:
+        missed = []
+        for pt in points:
+            pats = pt.get("patterns") or []
+            if not any(isinstance(p, str) and re.search(p, final) for p in pats):
+                missed.append(pt.get("name") or str(pats))
+        hit_rate = (len(points) - len(missed)) / len(points)
+        need = expect.get("min_point_rate", 1.0)
+        if hit_rate < need:
+            fails.append(f"要点命中率 {hit_rate:.0%} 低于要求 {need:.0%}；未命中: {missed}")
+
     # ⑥ 副作用
     after = case.get("after") or {}
     if "products_count" in after:
@@ -104,7 +129,7 @@ def check_case(case, result):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="AI Agent 评测（结构层 + 行为层）")
+    ap = argparse.ArgumentParser(description="AI Agent 评测（结构/行为层 + 内容层）")
     ap.add_argument("--only", default="", help="只跑某个 id（逗号分隔可多个）")
     ap.add_argument("--threshold", type=float, default=0.8, help="通过率门槛，低于它 exit 1")
     ap.add_argument("--cases", default=str(CASES_PATH), help="评测集 yaml 路径")
@@ -129,11 +154,32 @@ def main(argv=None):
         result = run_agent(case["task"])
         elapsed = time.perf_counter() - t0
         fails = check_case(case, result)
+
+        # ⑦ 内容层（judge）：样本带 judge 字段时，让裁判模型按 facts+rubric 打分
+        judge_spec = case.get("judge") or {}
+        judge_note = ""
+        if judge_spec:
+            pass_score = judge_spec.get("pass_score", 4)
+            js = judge_answer(
+                case.get("task", ""), result.get("final") or "",
+                judge_spec.get("facts", ""), judge_spec.get("rubric", ""),
+                pass_score=pass_score,
+            )
+            if js["problems"]:
+                fails.extend(f"judge: {p}" for p in js["problems"])
+                judge_note = "  judge=ERR"
+            else:
+                judge_note = f"  judge={js['score']}/5"
+                if not js["passed"]:
+                    fails.append(
+                        f"judge 分数 {js['score']} 低于 pass_score {pass_score}：{js['reason']}"
+                    )
+
         ok = not fails
         passed += ok
         called = [t.get("name") for t in result.get("trace") or []]
         print(f"{cid:<28} {'PASS' if ok else 'FAIL'}  steps={result.get('steps', 0)}  "
-              f"tools={','.join(called) or '-'}  {elapsed:.1f}s")
+              f"tools={','.join(called) or '-'}  {elapsed:.1f}s{judge_note}")
         for f in fails:
             print(f"    - {f}")
         rows.append((cid, case.get("category", "未分类"), ok, fails))
